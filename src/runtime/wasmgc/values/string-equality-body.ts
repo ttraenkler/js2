@@ -1,28 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
+import { castFlatReads, flattenStringParameters } from "./flat-string-access.js";
 
 export type StringEqualityLayout = Pick<
   NativeStringLayout,
   "nativeStrTypeIdx" | "nativeStrDataTypeIdx" | "anyStrTypeIdx" | "hashedStrTypeIdx"
 >;
-
-function flattenParameters(flatType: number, handles: readonly [number, number]): Instr[] {
-  return handles.flatMap<Instr>((funcIdx, index) => [
-    { op: "local.get", index },
-    { op: "ref.test", typeIdx: flatType },
-    { op: "i32.eqz" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index },
-        { op: "call", funcIdx },
-        { op: "local.set", index },
-      ],
-    },
-  ]);
-}
 
 /** Exact donor core, before the canonical flat-access cast wrapper. */
 export function buildStringEqualityBody(
@@ -207,36 +191,21 @@ export function buildStringEqualityLocals(layout: StringEqualityLayout): LocalDe
   ];
 }
 
-function castFlatReads(body: readonly Instr[], flatType: number): Instr[] {
-  return body.flatMap<Instr>((instruction) => {
-    if (instruction.op === "struct.get" && instruction.typeIdx === flatType)
-      return [{ op: "ref.cast", typeIdx: flatType }, instruction];
-    if (instruction.op === "if")
-      return [
-        {
-          ...instruction,
-          ...(instruction.then ? { then: castFlatReads(instruction.then, flatType) } : {}),
-          ...(instruction.else ? { else: castFlatReads(instruction.else, flatType) } : {}),
-        },
-      ];
-    if (instruction.op === "block" || instruction.op === "loop" || instruction.op === "try_table")
-      return [{ ...instruction, body: castFlatReads(instruction.body, flatType) }];
-    return [instruction];
-  });
-}
-
 /** Explicit lazy policy and concrete flatten handle; no codegen context or ambient flag. */
 export function buildStringEqualityDefinition(
   layout: StringEqualityLayout,
   flattenHandle: number,
   lazy: boolean,
 ): { locals: LocalDef[]; body: Instr[] } {
-  const handles: readonly [number, number] = [flattenHandle, flattenHandle];
-  const body = buildStringEqualityBody(layout, lazy, lazy ? flattenParameters(layout.nativeStrTypeIdx, handles) : []);
+  const body = buildStringEqualityBody(
+    layout,
+    lazy,
+    lazy ? flattenStringParameters(layout.nativeStrTypeIdx, flattenHandle, [0, 1]) : [],
+  );
   return {
     locals: buildStringEqualityLocals(layout),
     body: [
-      ...(lazy ? [] : flattenParameters(layout.nativeStrTypeIdx, handles)),
+      ...(lazy ? [] : flattenStringParameters(layout.nativeStrTypeIdx, flattenHandle, [0, 1])),
       ...castFlatReads(body, layout.nativeStrTypeIdx),
     ],
   };

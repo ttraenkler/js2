@@ -25,6 +25,7 @@
  * relocating a pure builder does not change the emitted bytes.
  */
 import type { Instr, ValType } from "../ir/types.js";
+import { castFlatReads, flattenStringParameters } from "../runtime/wasmgc/values/flat-string-access.js";
 import type { CodegenContext } from "./context/types.js";
 
 /** Is `slot` the native string type (`$AnyString`, nullable or not) of a native-strings lane? */
@@ -111,57 +112,10 @@ export function makeNativeStrShared(
    * to satisfy the wasm type checker.
    */
   function wrapBodyWithFlatten(body: Instr[], strParamIndices: number[]): Instr[] {
-    // 1. Build flatten preamble. (#3673) The `__str_flatten` call is guarded by
-    // an inline `ref.test $NativeString` — already-flat params (the
-    // overwhelmingly common case once literals are interned) skip the call
-    // entirely. These preambles run on EVERY string-helper invocation
-    // (`__str_equals` alone is called per property probe), and the
-    // unconditional call was 35% of a standalone compiled-acorn parse.
-    const preamble: Instr[] = [];
-    for (const idx of strParamIndices) {
-      preamble.push(
-        { op: "local.get", index: idx },
-        { op: "ref.test", typeIdx: strTypeIdx },
-        { op: "i32.eqz" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            { op: "local.get", index: idx },
-            { op: "call", funcIdx: getFlattenIdx() },
-            // flatten returns ref $NativeString which is subtype of ref $AnyString — can store in param
-            { op: "local.set", index: idx },
-          ],
-        },
-      );
-    }
-
-    // 2. Insert ref.cast before every struct.get $NativeString
-    const processed: Instr[] = [];
-    for (const instr of body) {
-      if (instr.op === "struct.get" && (instr as any).typeIdx === strTypeIdx) {
-        processed.push({ op: "ref.cast", typeIdx: strTypeIdx });
-      }
-      // Recurse into if/block/loop bodies
-      if (instr.op === "if") {
-        const ifInstr = instr as any;
-        const newIf: any = { ...ifInstr };
-        if (ifInstr.then) newIf.then = wrapBodyWithFlatten(ifInstr.then, []).slice(0); // no preamble for sub-bodies
-        if (ifInstr.else) newIf.else = wrapBodyWithFlatten(ifInstr.else, []).slice(0);
-        processed.push(newIf);
-        continue;
-      }
-      if (instr.op === "block" || instr.op === "loop" || instr.op === "try_table") {
-        const blockInstr = instr as any;
-        const newBlock: any = { ...blockInstr };
-        if (blockInstr.body) newBlock.body = wrapBodyWithFlatten(blockInstr.body, []).slice(0);
-        processed.push(newBlock);
-        continue;
-      }
-      processed.push(instr);
-    }
-
-    return [...preamble, ...processed];
+    return [
+      ...flattenStringParameters(strTypeIdx, getFlattenIdx(), strParamIndices),
+      ...castFlatReads(body, strTypeIdx),
+    ];
   }
 
   return {
