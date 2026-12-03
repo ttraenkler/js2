@@ -263,6 +263,12 @@ export function buildSourceObjectSetDefinition(
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
         ],
       },
+      // Existing writable properties and inherited setters have already been handled.
+      ...storageObject,
+      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+      { op: "i32.const", value: flags.nonExtensible },
+      { op: "i32.and" },
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
       ...define(CREATE_DATA_PROPERTY),
     ],
   };

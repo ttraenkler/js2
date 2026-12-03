@@ -146,13 +146,15 @@ const objectStatics: readonly Method[] = [
  * (`object-static-bodies.ts`). With {@link NATIVE_OBJECT_PROTOTYPE_METHODS}, the lists of what is native; every other
  * row is `unavailable`.
  */
-const NATIVE_OBJECT_STATICS = Object.freeze([
+const ORIGINAL_OBJECT_STATICS = [
   "create",
   "defineProperties",
   "defineProperty",
   "getOwnPropertyDescriptor",
   "getOwnPropertyNames",
-] as const);
+] as const;
+const EXTENSIBILITY_STATICS = ["isExtensible", "preventExtensions"] as const;
+const NATIVE_OBJECT_STATICS = Object.freeze([...ORIGINAL_OBJECT_STATICS, ...EXTENSIBILITY_STATICS] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 /** (#7580) The native `Object` statics a realm can hold as function values. */
 export const HELD_OBJECT_STATICS: readonly string[] = NATIVE_OBJECT_STATICS;
@@ -556,7 +558,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   "%Object%",
   OBJECT_PROTOTYPE_ID,
   ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map((name) => realmMethodId("Object.prototype", name)),
-  ...HELD_OBJECT_STATICS.map((name) => realmMethodId("Object", name)),
+  ...ORIGINAL_OBJECT_STATICS.map((name) => realmMethodId("Object", name)),
   "%Function%",
   functionPrototype,
   ...NATIVE_PROTOTYPE_METHODS["Function.prototype"].map((name) => realmMethodId("Function.prototype", name)),
@@ -567,6 +569,8 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   MATH_POW_ID,
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
+  // Append new statics without renumbering existing selectors.
+  ...EXTENSIBILITY_STATICS.map((name) => realmMethodId("Object", name)),
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -948,7 +952,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
  * ({@link modelledRow}).
  */
 export const NATIVE_REALM_CATALOG = freeze({
-  version: "ecma262-2026:Object+Function+Error+Wrappers+Array+Date:v8" as const,
+  version: "ecma262-2026:Object+Function+Error+Wrappers+Array+Date:v9" as const,
   intrinsics: catalog(),
   bootstrap: [functionPrototype, throwTypeError],
   remaining: [

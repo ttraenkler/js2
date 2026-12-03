@@ -203,6 +203,35 @@ function objectStatic(
       );
     case "defineProperties":
       return onObject(unlessUnheld(first, undefined, (r) => defineAll(first, second, r, "TypeError")));
+    case "isExtensible": {
+      const extensible = b.fresh();
+      return [
+        ...b.kindChain(
+          instr,
+          first,
+          extensible,
+          (kind, r) => [served(kind) ? realmCall("js.object.is-extensible", [first], r) : booleanConst(false, r)],
+          b.kinds.kindsOf(first),
+          BOOLEAN,
+        ),
+        b.intrinsic(instr, "js.boolean.box", [extensible], result),
+      ];
+    }
+    case "preventExtensions": {
+      const unchanged: Arm = (r) => [carried(first, r)];
+      return byKind(
+        first,
+        (r) => {
+          const success = b.fresh();
+          return [
+            realmCall("js.object.prevent-extensions", [first], success),
+            b.branch(success, unchanged, (s) => throwing("Cannot prevent extensions", s), r, CARRIER),
+          ];
+        },
+        (_kind, r) => unchanged(r),
+        result,
+      );
+    }
     case "getOwnPropertyDescriptor":
       return byKind(
         first,

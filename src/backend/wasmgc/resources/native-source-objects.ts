@@ -477,6 +477,8 @@ const ROWS = {
         findOwn: kernel.functions.findOwn.handle,
       }),
   },
+  "js.object.is-extensible": { binds: ({ kernel }) => kernel.functions.isExtensible },
+  "js.object.prevent-extensions": { binds: ({ kernel }) => kernel.functions.preventExtensions },
   "js.object.delete": { binds: ({ kernel }) => kernel.functions.deleteOwn },
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },
