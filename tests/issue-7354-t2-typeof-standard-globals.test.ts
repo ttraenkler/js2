@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { abortBodies, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
 
+// (#7699) RegExp is the realm's constructor now, so its typeof answers as node does.
 const UNPROVIDED = ["parseInt", "parseFloat", "isNaN", "Math", "JSON", "encodeURIComponent", "globalThis"];
 
 describe("#7354 T — typeof of a standard global", () => {

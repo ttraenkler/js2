@@ -316,6 +316,13 @@ const ROWS = {
     literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
     formatsIndexKeys: true,
   },
+  "js.object.regexp-global": {
+    binds: ({ regexpMatch }) => regexpMatch?.global ?? fail("missing RegExp VM"),
+  },
+  "js.object.regexp-replace": {
+    binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
+    literals: REGEXP_MATCH_LITERALS,
+  },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
     own: [

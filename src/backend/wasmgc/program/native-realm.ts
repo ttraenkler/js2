@@ -502,6 +502,8 @@ function reserveKernelResources(
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
+    replace: features.includes("js.object.regexp-replace"),
+    global: features.includes("js.object.regexp-global"),
   };
   // (#7699) A RegExp constructed from strings compiles its pattern at run time.
   const regexpCompiler =
@@ -510,7 +512,7 @@ function reserveKernelResources(
           words: pack.strings.regexp.words,
           carrier: pack.strings.regexp.literals.carrier,
           flatten,
-          refusesUnbuiltMatchParts: regexpUses.exec,
+          refusesUnbuiltMatchParts: regexpUses.exec || regexpUses.replace,
         })
       : undefined;
   const regexp = regexpLiterals
@@ -522,7 +524,7 @@ function reserveKernelResources(
       })
     : undefined;
   const regexpMatch =
-    regexp && pack.strings.regexp && (regexpUses.test || regexpUses.exec)
+    regexp && pack.strings.regexp && Object.values(regexpUses).includes(true)
       ? reserveNativeRealmRegExpMatch(
           tx,
           key + ":regexp-vm",
