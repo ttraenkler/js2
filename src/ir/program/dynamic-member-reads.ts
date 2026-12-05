@@ -12,6 +12,8 @@ import {
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   WRAPPER_OF_PRIMITIVE,
+  FAMILY_PROTOTYPE_OF_PRIMITIVE,
+  primitivePrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -23,7 +25,8 @@ export type Abort = (reason: string, result: IrValueId) => IrInstr[];
 /** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
 export function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
   const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-  return wrapper !== undefined && b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
+  if (wrapper !== undefined) return b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
+  return kind === "bigint" && b.objects.bigintPrototype ? FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint : undefined;
 }
 
 /**
@@ -71,6 +74,8 @@ export function primitiveRead(b: MemberAccessBuilders, instr: IrInstr, access: P
   const { kind, name } = access;
   const prototype = primitiveBase(b, kind);
   const method = name === undefined ? undefined : nativeObjectPrototypeMethod(name);
+  const own = name === undefined ? undefined : primitivePrototypeMethod(kind, name);
+  if (own !== undefined && heldPrototype(b, kind) === undefined) return b.realmIntrinsic(own, r);
   if (prototype === undefined)
     return method === undefined
       ? [b.intrinsic(instr, "js.value.undefined", [], r)]

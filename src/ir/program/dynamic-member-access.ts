@@ -23,7 +23,8 @@ import {
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
   provesConstructorOwnMiss,
-  WRAPPER_OF_PRIMITIVE,
+  primitivePrototypeName,
+  primitivePrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
@@ -285,6 +286,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "date" ||
     ctor?.family === "object" ||
     ctor?.family === "function" ||
+    ctor?.family === "bigint" ||
     (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));
   if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
   // (#7354 P1) A method the realm's Object.prototype holds: an object's or a function's read finds it through the
@@ -309,8 +311,10 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
           : undefined;
       if (MEMBER_ACCESS_ARM[kind] !== "primitive" || isStringOwnKey(kind, name)) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
-      return reachable.has(name) && heldPrototype(b, kind) === undefined
-        ? `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype's properties`
+      return reachable.has(name) &&
+        heldPrototype(b, kind) === undefined &&
+        primitivePrototypeMethod(kind, name) === undefined
+        ? `${primitivePrototypeName(kind)}'s properties`
         : undefined;
     },
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),

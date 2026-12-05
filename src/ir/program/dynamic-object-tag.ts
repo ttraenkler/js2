@@ -9,6 +9,7 @@
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
  * know: where the program holds it, an object that is it ends at the run-time abort.
  */
+import { BIGINT_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   GLOBAL_OBJECT_ID,
@@ -50,7 +51,7 @@ export function objectTagOf(
   );
 }
 
-/** Objects with an own @@toStringTag: a realm plain object's is its name; the global object's is the host's. */
+/** Objects with an own @@toStringTag: a realm plain object's is its name; BigInt.prototype's is BigInt and the global object's is the host's. */
 function objectTag(
   b: ChainBuilders,
   program: LegalizationProgram,
@@ -66,6 +67,9 @@ function objectTag(
     });
   for (const { id, family, name } of REALM_OBJECT_ROWS)
     if (holdsFamily(program, family)) tagged.push({ id, answer: (r) => [b.text(`[object ${name}]`, r)] });
+  // (#7732) §21.2.3.5: %BigInt.prototype%'s own @@toStringTag, which the catalog's keys cannot spell.
+  if (holdsFamily(program, "bigint"))
+    tagged.push({ id: BIGINT_PROTOTYPE_ID, answer: (r) => [b.text(`[object ${OBJECT_TAG.bigint}]`, r)] });
   const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
     (otherwise, { id, answer }) =>

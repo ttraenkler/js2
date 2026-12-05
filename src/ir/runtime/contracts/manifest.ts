@@ -488,6 +488,10 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.regexp-exec",
   "js.object.parse-int",
   "js.object.parse-float",
+  "js.object.bigint-from-string",
+  "js.object.bigint-from-number",
+  "js.object.bigint-to-string",
+  "js.object.is-bigint",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -559,6 +563,10 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.regexp-exec",
   "native.js.object.parse-int",
   "native.js.object.parse-float",
+  "native.js.object.bigint-from-string",
+  "native.js.object.bigint-from-number",
+  "native.js.object.bigint-to-string",
+  "native.js.object.is-bigint",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 
