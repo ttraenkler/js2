@@ -3,18 +3,26 @@
 import {
   ASCII_TOKEN_REGION_FIELDS,
   ASCII_TOKEN_REGION_WORD,
+  ASCII_TOKEN_REGION_PUNCTUATION,
   type AsciiTokenRegionField,
 } from "../shared/contracts/ascii-token-region.js";
 import { ts } from "../ts-api.js";
 import {
   planAsciiPrefix,
+  planAsciiTerminatedLoop,
   planAsciiTokenRegion,
   planAsciiWordEnd,
   type AsciiTokenRegion,
   type PrefixPlan,
 } from "./analysis/ascii-prefix-loop.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
-import { callNativeMemberWithValues, createsFunctionObjects, type LaneResolver } from "./function-object-lowering.js";
+import {
+  callNativeMemberWithValues,
+  createsFunctionObjects,
+  functionObjectDynamicValue,
+  type FunctionObjectLoweringHost,
+  type LaneResolver,
+} from "./function-object-lowering.js";
 import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
@@ -71,6 +79,21 @@ function emitWordExit(
   b.emitIfStmt({ cond: found, then: finish, else: [] });
 }
 
+function hasLexicalCall(body: readonly IrInstr[], predicate: string): boolean {
+  let callsLexicalPredicate = false;
+  for (const root of body) {
+    forEachInstrDeep(root, (instruction) => {
+      if (
+        instruction.kind === "call" &&
+        instruction.target.binding.kind === "unit" &&
+        instruction.target.name === predicate
+      )
+        callsLexicalPredicate = true;
+    });
+  }
+  return callsLexicalPredicate;
+}
+
 /** Try a complete checked word, then the existing prefix and original loop on a miss. */
 export function emitAsciiPrefixPlan(
   b: IrFunctionBuilder,
@@ -93,18 +116,7 @@ export function emitAsciiPrefixPlan(
     return;
   const flag = plan.lastFlag ? scope.get(plan.lastFlag) : undefined;
   if (plan.lastFlag && (flag?.kind !== "slot" || flag.type.kind !== "val" || flag.type.val.kind !== "i32")) return;
-  let callsLexicalPredicate = false;
-  for (const root of body) {
-    forEachInstrDeep(root, (instruction) => {
-      if (
-        instruction.kind === "call" &&
-        instruction.target.binding.kind === "unit" &&
-        instruction.target.name === plan.predicate
-      )
-        callsLexicalPredicate = true;
-    });
-  }
-  if (!callsLexicalPredicate) return;
+  if (!hasLexicalCall(body, plan.predicate)) return;
   const clear = () => {
     if (flag?.kind === "slot") b.emitSlotWrite(flag.slotIndex, b.emitConst({ kind: "bool", value: false }, IR_BOOL));
   };
@@ -128,16 +140,48 @@ export function emitAsciiPrefixPlan(
   }
 }
 
+/** Resolve the live method, then lower the actual argument under its proved module binding. */
+function emitPunctuationExit(
+  host: FunctionObjectLoweringHost,
+  plan: NonNullable<AsciiTokenRegion["punctuation"]>,
+  result: IrValueId,
+  receiver: IrValueId,
+): void {
+  const b = host.builder;
+  callNativeMemberWithValues(b, receiver, plan.terminal, () => {
+    const tokenSlot = b.declareSlot("__punctuation_token", { kind: "externref" });
+    const switchExit = b.freshLoopLabel();
+    const bodies = plan.keys.map(({ token }) =>
+      b.collectBodyInstrs(() => {
+        const value = functionObjectDynamicValue(host.lowerExpression(token), token, host);
+        b.emitSlotWrite(tokenSlot, b.emitCoerceToExternref(value));
+        b.emitBrLabel(switchExit, "break");
+      }),
+    );
+    b.emitSwitch({
+      disc: result,
+      discSlot: b.declareSlot("__punctuation_code", { kind: "i32" }),
+      tests: plan.keys.map(({ code }) => code | ASCII_TOKEN_REGION_PUNCTUATION),
+      bodies,
+      breakLabel: switchExit,
+    });
+    return [b.emitSlotRead(tokenSlot)];
+  });
+  b.emitEarlyReturn(b.emitDynUndefined(JS_TAG_IDS.Undefined));
+}
+
 /** Authenticate and commit the state once, or resume at the original first statement. */
 function emitAsciiTokenRegion(
   b: IrFunctionBuilder,
   plan: AsciiTokenRegion,
   scope: ReadonlyMap<string, ScopeBinding>,
+  host: () => FunctionObjectLoweringHost,
 ): void {
   const receiver = readCarrier(b, scope.get("this"));
   const context = readCarrier(b, scope.get(plan.context.text));
   if (receiver === undefined || context === undefined) return;
   const literal = (key: string) => b.emitCoerceToExternref(b.emitStringConst(key));
+  const punctuation = plan.punctuation;
   const operand: Record<AsciiTokenRegionField, IrValueId> = {
     receiver: receiver,
     position: literal(plan.position),
@@ -149,6 +193,8 @@ function emitAsciiTokenRegion(
     context: context,
     dispatch: literal(plan.dispatch),
     dispatchSource: literal(plan.dispatchSource),
+    other: literal(punctuation ? plan.otherMethod.name.text : ""),
+    otherSource: literal(punctuation?.otherSource ?? ""),
     start: literal(plan.save),
     options: literal(plan.options),
     locations: literal(plan.locations),
@@ -157,7 +203,11 @@ function emitAsciiTokenRegion(
   };
   const result = b.emitCall(
     irIntrinsicFuncRef("js.object.try-ascii-token-region"),
-    [...ASCII_TOKEN_REGION_FIELDS.map((name) => operand[name]), ...ints(b, plan.words)],
+    [
+      ...ASCII_TOKEN_REGION_FIELDS.map((name) => operand[name]),
+      ...ints(b, plan.words),
+      ...ints(b, punctuation?.bitmap ?? [0, 0, 0, 0]),
+    ],
     IR_I32,
   )!;
   const admitted = b.emitBinary("i32.ge_s", result, zero(b), IR_BOOL);
@@ -165,6 +215,15 @@ function emitAsciiTokenRegion(
   const call = (access: ts.PropertyAccessExpression, args: readonly IrValueId[]) =>
     callNativeMemberWithValues(b, object, access, args);
   const then = b.collectBodyInstrs(() => {
+    if (punctuation) {
+      const flag = b.emitConst({ kind: "i32", value: ASCII_TOKEN_REGION_PUNCTUATION }, IR_I32);
+      const fused = b.emitBinary("i32.ge_u", result, flag, IR_BOOL);
+      b.emitIfStmt({
+        cond: fused,
+        then: b.collectBodyInstrs(() => emitPunctuationExit(host(), punctuation, result, object)),
+        else: [],
+      });
+    }
     const mask = b.emitConst({ kind: "i32", value: ASCII_TOKEN_REGION_WORD }, IR_I32);
     const word = b.emitBinary("i32.ge_u", result, mask, IR_BOOL);
     b.emitIfStmt({
@@ -192,11 +251,49 @@ export function emitAsciiTokenRegionAt(
     noEarlyReturn?: boolean;
     resolver?: LaneResolver;
   },
+  host: () => FunctionObjectLoweringHost,
 ): void {
   if (cx.returnType?.kind !== "dynamic" || cx.sourceMap || cx.noEarlyReturn || !createsFunctionObjects(cx.resolver))
     return;
   const body = statement.parent;
   if (!body || !ts.isBlock(body) || body.statements[2] !== statement || body.statements.length !== 6) return;
   const region = planAsciiTokenRegion(body);
-  if (region?.first === statement) emitAsciiTokenRegion(cx.builder, region, cx.scope);
+  if (region?.first === statement) emitAsciiTokenRegion(cx.builder, region, cx.scope, host);
+}
+
+/** A successful native scan has the same continuation as the source break. */
+export function emitAsciiTerminatedFor(
+  statement: ts.ForStatement,
+  {
+    builder: b,
+    scope,
+    resolver,
+    sourceMap,
+  }: {
+    builder: IrFunctionBuilder;
+    scope: ReadonlyMap<string, ScopeBinding>;
+    resolver?: LaneResolver;
+    sourceMap?: unknown;
+  },
+  loop: Parameters<IrFunctionBuilder["emitForLoop"]>[0],
+): void {
+  const ordinary = () => b.emitForLoop(loop);
+  const plan = !sourceMap && createsFunctionObjects(resolver) && planAsciiTerminatedLoop(statement);
+  if (!plan || scope.has(plan.predicate) || !hasLexicalCall(loop.body, plan.predicate)) {
+    ordinary();
+    return;
+  }
+  const receiver = readCarrier(b, scope.get("this"));
+  const terminator = readCarrier(b, scope.get(plan.terminator));
+  if (receiver === undefined || terminator === undefined) {
+    ordinary();
+    return;
+  }
+  const field = (name: string) => b.emitCoerceToExternref(b.emitStringConst(name));
+  const finished = b.emitCall(
+    irIntrinsicFuncRef("js.object.scan-ascii-terminator"),
+    [receiver, field(plan.position), field(plan.input), terminator, ...ints(b, plan.bitmap)],
+    IR_BOOL,
+  )!;
+  b.emitIfStmt({ cond: finished, then: [], else: b.collectBodyInstrs(ordinary) });
 }

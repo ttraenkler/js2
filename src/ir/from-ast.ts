@@ -48,7 +48,7 @@ import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
 import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
 import * as functionObjects from "./function-object-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
-import { emitAsciiPrefixPlan, emitAsciiTokenRegionAt } from "./ascii-prefix-lowering.js";
+import { emitAsciiPrefixPlan, emitAsciiTerminatedFor, emitAsciiTokenRegionAt } from "./ascii-prefix-lowering.js";
 import { lowerArrayTailRead } from "./array-tail-lowering.js";
 import { carrierOperand } from "./function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
@@ -2326,7 +2326,7 @@ function lowerStatementSequence(stmts: readonly ts.Statement[], cx: LowerCtx): v
     return;
   }
   for (let i = 0; i < stmts.length - 1; i++) {
-    emitAsciiTokenRegionAt(stmts[i]!, cx);
+    emitAsciiTokenRegionAt(stmts[i]!, cx, () => functionObjectLoweringHost(cx));
     const done = cx.sourceMap
       ? withNodeSourceSite(cx, stmts[i]!, () => lowerStatementListPrefix(stmts, i, cx))
       : lowerStatementListPrefix(stmts, i, cx);
@@ -12083,7 +12083,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
     return;
   }
 
-  loopCx.builder.emitForLoop({
+  emitAsciiTerminatedFor(stmt, loopCx, {
     cond: condInstrs,
     condValue: condResult,
     body: bodyInstrs,

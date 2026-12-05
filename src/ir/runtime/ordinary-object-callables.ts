@@ -169,9 +169,14 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     "js.object.try-ascii-token-region",
     [
       ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNAL),
-      ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
+      ...Array.from({ length: 2 * ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
     ],
     [I32],
+  ),
+  "js.object.scan-ascii-terminator": declaration(
+    "js.object.scan-ascii-terminator",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32],
+    [BOOLEAN],
   ),
   "js.object.advance-ascii-prefix": declaration(
     "js.object.advance-ascii-prefix",
