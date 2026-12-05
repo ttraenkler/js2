@@ -274,6 +274,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "trim",
   "indexOf",
   "lastIndexOf",
+  "match",
   "replace",
   "charCodeAt",
   "charAt",

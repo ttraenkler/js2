@@ -17932,6 +17932,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-global-match.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-join.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -17971,6 +17976,11 @@
     },
     {
       "path": "src/shared/contracts/date-utc.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/regexp-unicode-ranges.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -18486,6 +18496,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/realm-regexp-result.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-named-captures.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-named-substitution.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

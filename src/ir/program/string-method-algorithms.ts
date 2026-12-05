@@ -13,7 +13,7 @@ import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { regexpReplace } from "./dynamic-regexp-test.js";
+import { regexpReplace, regexpStringMatch } from "./dynamic-regexp-test.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
@@ -84,6 +84,7 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   },
   // §22.1.3.19 with a RegExp search value and a string replacement (`dynamic-regexp-test.ts`).
   replace: { algorithm: regexpReplace },
+  match: { algorithm: regexpStringMatch },
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */
