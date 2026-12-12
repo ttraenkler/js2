@@ -39,6 +39,8 @@ After a Script leaves its object environment, an outer read may resolve a live g
 
 ## Verification on December 12, 2026
 
+The regression tests in [tests/issue-4206-prepared-with-var.test.ts](../../tests/issue-4206-prepared-with-var.test.ts) exercise nested receivers, writes, and abrupt exits from a Script object environment.
+
 The paired Node 25.9.0 runs used main `5d8c3ba0aebf`, the original Test262 harness and corpus `b363f29d3c43`. Across 53,575 originals, 383 contained a parsed with statement in the assembled source or recognized dynamic source. Parsing constant strings added 29 conservative inputs. Both compilers ran all 412 files, including proposal files and applicable strict reruns.
 
 | Original-file verdict | Base | Candidate |
