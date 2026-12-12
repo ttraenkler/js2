@@ -59,8 +59,19 @@ describe("#7609 A1 — script-level this is the global object", () => {
     SLOW,
   );
 
+  it(
+    "creates an ordinary property on a direct write through the script receiver",
+    () =>
+      agreesWithNode(
+        'this.a1Probe = 1; var d = Object.getOwnPropertyDescriptor(this, "a1Probe"); var out = [d.value,d.writable,d.enumerable,d.configurable].join(",");',
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
   it.each([
-    ["a write through this", "var o = {}; this.a1Probe = 1;"],
     ["a read through a var holding it", "var o = {}; var g = this; var v = g.x;"],
     ["a read through a closure's capture", "var g = this; var f = function(){ return g.x; }; var v = f();"],
     ["a for-in over it", "var o = {}; var n = 0; for (var k in this) n++;"],
