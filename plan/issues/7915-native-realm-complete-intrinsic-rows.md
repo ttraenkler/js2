@@ -48,6 +48,10 @@ The official December 12 ES5 failure ledger identified 92 Date.prototype or RegE
 `838d7d6b` with the original harness. S1 passes 57 of the same files. The remaining 35 produce run-time failures,
 including four that were rerun individually after reaching the parallel compilation time limit.
 
+Across those 92 original-harness binaries, the paired median size increase was 1,374 bytes (median relative
+increase 1.24%). Seven grew by more than 10,000 bytes. The largest absolute increase was 30,136 bytes, from
+306,735 to 336,871 for Annex B `Date/prototype/getYear/B.2.4.js`. The largest percentage increase was 14.87%.
+
 **Line references** are against main `2958a098` (2026-12-07). Measurements name their own base.
 
 ## Problem (measured)

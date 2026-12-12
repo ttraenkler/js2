@@ -1,6 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, abortsAtRunTime, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import * as realm from "../src/ir/program/native-realm-requirements.js";
+import {
+  agreesWithNode,
+  abortsAtRunTime,
+  freshRealmOut,
+  runPrepared,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -46,6 +53,21 @@ it("reads a constructor's prototype through folded and run-time keys", async () 
     runnerOptions(),
     freshRealmOut,
   );
+}, 180_000);
+
+it("keeps a named constructor alone when a computed descriptor query reads an unrelated object", async () => {
+  const issued = vi.spyOn(realm, "deriveNativeRealmRequirements");
+  expect(
+    await runPrepared(
+      `var ctor = String;
+     function pick(obj, key) { return Object.getOwnPropertyDescriptor(obj, key).value; }
+     if (pick({a:73}, "a") !== 73) throw 1;`,
+      runnerOptions(),
+    ),
+  ).toBe("returned");
+  const held = issued.mock.results.flatMap((r) => (r.type === "return" ? (r.value?.description.intrinsics ?? []) : []));
+  expect(held).toContain("%String%");
+  expect(held).not.toContain("%String.prototype%");
 }, 180_000);
 
 it("reads replacements independently of the original shared Date function", async () => {
