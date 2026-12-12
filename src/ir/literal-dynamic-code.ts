@@ -22,6 +22,7 @@
  * The Prepared entry adds each qualifying text as the script `<eval:N>.js` or `<function:N>.js`; this module owns the
  * site predicate and the receipt that a site and a script belong together.
  */
+import { exactGlobalEvalStatement } from "../eval-call-shape.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
 import { ts } from "../ts-api.js";
 import { foldedEvalDeclarationNames } from "../frontend/eval/declaration-names.js";
@@ -292,8 +293,10 @@ export function literalDynamicCodeSiteRefusal(
     ["function", code.functionSites.keys()],
   ] as const;
   for (const [kind, sites] of kinds)
-    for (const site of sites)
-      if (!builtinIsPristine(site.expression as ts.Identifier, contracts)) return siteRefusal(NOT_PRISTINE[kind]);
+    for (const site of sites) {
+      const name = literalSiteCallee(site);
+      if (!ts.isIdentifier(name) || !builtinIsPristine(name, contracts)) return siteRefusal(NOT_PRISTINE[kind]);
+    }
   if (
     code.publishingEvalSources?.size &&
     (!checker ||
@@ -320,7 +323,13 @@ export function literalDynamicCodeSiteRefusal(
  * runs no code the program's sources do not show.
  */
 export function literalDynamicCodeCallees(code: LiteralDynamicCodeSites): ReadonlySet<ts.Node> {
-  return new Set([...literalEvalSites(code), ...code.functionSites.keys()].map((site) => site.expression));
+  return new Set([...literalEvalSites(code), ...code.functionSites.keys()].map(literalSiteCallee));
+}
+
+/** The actual global reference, including the right operand of a certified (0, eval) call. */
+function literalSiteCallee(site: ts.CallExpression | ts.NewExpression): ts.Expression {
+  const shape = ts.isCallExpression(site) ? exactGlobalEvalStatement(site) : undefined;
+  return shape?.direct === false ? shape.evalIdentifier : site.expression;
 }
 
 /** Every literal eval site: one that runs a called script and one that calls its caller's function. */
@@ -436,19 +445,20 @@ function qualifyingSites(
 /** A discarded global eval with a fresh lexical environment and proven declaration effects. */
 function globalDeclarationEvalText(site: ts.CallExpression, publishing = false): string | undefined {
   const [argument] = site.arguments;
+  const shape = exactGlobalEvalStatement(site);
+  const indirect = shape?.direct === false;
   if (
     site.arguments.length !== 1 ||
     !argument ||
-    !ts.isStringLiteralLike(argument) ||
-    !calleeIsUnshadowedGlobal(site, "eval") ||
+    !calleeIsUnshadowedGlobal(site, "eval", indirect ? shape.evalIdentifier : site.expression) ||
     !discardsValue(site) ||
-    !runsInGlobalCode(site, true) ||
-    hasHtmlLikeComment(argument.text) ||
-    argument.text.startsWith("#!")
+    !runsInGlobalCode(site, !indirect)
   )
     return;
+  const text = constantStringValue(argument);
+  if (text === undefined || hasHtmlLikeComment(text) || text.startsWith("#!")) return;
   const inherited = evalBodyHasUseStrictDirective(site.getSourceFile().statements);
-  const script = parseEvalSource(argument.text, inherited, inherited);
+  const script = parseEvalSource(text, inherited, inherited);
   const names = foldedEvalDeclarationNames(script.sourceFile);
   if (
     (!publishing && (!names.blockFunctionNames.size || names.varNames.size > 0)) ||
@@ -459,7 +469,7 @@ function globalDeclarationEvalText(site: ts.CallExpression, publishing = false):
     (publishing ? script.evalIsStrict || !publishingEvalNames(script.sourceFile) : !hasOnlyLexicalEvalBindings(script))
   )
     return;
-  return (script.evalIsStrict ? '"use strict";\n' : "") + "{\n" + argument.text + "\n}";
+  return (script.evalIsStrict ? '"use strict";\n' : "") + "{\n" + text + "\n}";
 }
 
 /** EvalDeclarationInstantiation in an otherwise unobservable fresh sloppy function activation (#7363). */
@@ -545,12 +555,16 @@ function literalFunctionText(site: ts.CallExpression | ts.NewExpression, name: s
 }
 
 /** The site calls (or constructs) the global `name`, unshadowed: no scope of its source and no `with` binds it. */
-function calleeIsUnshadowedGlobal(site: ts.CallExpression | ts.NewExpression, name: string): boolean {
+function calleeIsUnshadowedGlobal(
+  site: ts.CallExpression | ts.NewExpression,
+  name: string,
+  callee = site.expression,
+): boolean {
   return (
     !(ts.isCallExpression(site) && site.questionDotToken) &&
-    ts.isIdentifier(site.expression) &&
-    site.expression.text === name &&
-    !resolvesToSourceBinding(site.expression) &&
+    ts.isIdentifier(callee) &&
+    callee.text === name &&
+    !resolvesToSourceBinding(callee) &&
     ts.findAncestor(site, ts.isWithStatement) === undefined
   );
 }
