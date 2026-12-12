@@ -360,7 +360,8 @@ function calculate(demands: NativeStringValueDemands) {
     const selector = selectorOf(call, definitions);
     const receiver = creation?.instruction;
     const receiverIntrinsicSelector =
-      ((constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
+      (feature === "js.object.own-names" ||
+        (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
         ((constantKey === "prototype" || constantKey === undefined) &&
           (feature === "js.object.get" || feature === "js.object.own-descriptor"))) &&
       receiver?.kind === "call" &&

@@ -92,3 +92,46 @@ it("aborts an invoked Date algorithm whose function value is held", async () => 
     ),
   ).toBe("__js_value_unsupported_at");
 }, 180_000);
+
+it("exposes the names, lengths, identities and property flags of Math and Object functions", async () => {
+  const functionNames = (owner: object) =>
+    Object.getOwnPropertyNames(owner).filter(
+      (key) => typeof Object.getOwnPropertyDescriptor(owner, key)?.value === "function",
+    );
+  await agreesWithNode(
+    `function describe(owner, keys) {
+       var out = "";
+       for (var i = 0; i < keys.length; i++) {
+         var key = keys[i], d = Object.getOwnPropertyDescriptor(owner, key);
+         out += ":" + (owner[key] === d.value) + d.value.name + d.value.length + d.writable + d.enumerable + d.configurable;
+       }
+       return out;
+     }
+     var out = describe(Math, ${JSON.stringify(functionNames(Math))}) + describe(Object, ${JSON.stringify(functionNames(Object))});`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 240_000);
+
+it("holds Math's functions without pinning Object's statics for an unrelated descriptor", async () => {
+  const issued = vi.spyOn(realm, "deriveNativeRealmRequirements");
+  expect(
+    await runPrepared(
+      `var g = Object.getOwnPropertyDescriptor, p = Object.prototype;
+     function globals() { return { Object: globalThis.Object }; }
+     function descriptor(owner, key) { return g(owner, key); }
+     if (descriptor(Math, "sin").value.name !== "sin") throw 1;`,
+      runnerOptions(),
+    ),
+  ).toBe("returned");
+  const held = issued.mock.results.flatMap((r) => (r.type === "return" ? (r.value?.description.intrinsics ?? []) : []));
+  expect(held).toContain("%Math.sin%");
+  expect(held).not.toContain("%Object.groupBy%");
+}, 120_000);
+
+it("traps when calling an unavailable Object algorithm through its function value", async () => {
+  expect(await abortsAtRunTime("var f = Object.values; var out = f({ x: 1 })[0];", runnerOptions())).toBe(
+    "__js_value_unsupported_at",
+  );
+}, 120_000);

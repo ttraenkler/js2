@@ -20,7 +20,7 @@ related: [7350, 7739, 7897, 7609, 7561, 7816, 7566]
 
 # #7915: complete intrinsic rows in the native realm
 
-The lead approved S1 for implementation on 2026-12-12. S2–S5 remain planned.
+S1 landed in #8008. The lead approved S2 for implementation on 2026-12-12.
 
 ### S1 implementation on `838d7d6b`
 
@@ -51,6 +51,21 @@ including four that were rerun individually after reaching the parallel compilat
 Across those 92 original-harness binaries, the paired median size increase was 1,374 bytes (median relative
 increase 1.24%). Seven grew by more than 10,000 bytes. The largest absolute increase was 30,136 bytes, from
 306,735 to 336,871 for Annex B `Date/prototype/getYear/B.2.4.js`. The largest percentage increase was 14.87%.
+
+### S2 implementation on `68750e68`
+
+Math and Object static methods use their realm function identities in reads and property descriptors. Math’s numeric
+call plans and its function lengths now share the same data. The four Math functions without a numeric intrinsic
+also have descriptor rows. Calls through a saved function value still require an implemented algorithm.
+
+An escaped Object constructor can be mutated when the program contains no folded Object static call. Programs with
+a folded static, or with only an indirect route to the constructor through an unrecognized receiver, retain the fixed
+row. A partially materialized row continues to guard omitted keys. Math holds its constants, symbol tag and method
+identities where the corresponding operations need them.
+
+Two runs of the real Test262 harness on the 40 ES5 paths with a named Math or Object trap on the landed scanner
+confirmed 40 runtime failures on the S1 compiler and 39 passes after S2. This recovered 24/25 Math and 15/15 Object
+cases. The remaining test (`language/statements/function/S13.2.1_A5_T2.js`) calls a saved Math.sin function.
 
 **Line references** are against main `2958a098` (2026-12-07). Measurements name their own base.
 

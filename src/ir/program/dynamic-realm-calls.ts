@@ -5,6 +5,13 @@
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
  * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}).
  */
+import {
+  MATH_ID,
+  MATH_OWN_PROPERTIES_SELECTOR,
+  MUTABLE_OBJECT_SELECTOR,
+  realmIntrinsicSelector,
+} from "../../runtime/contracts/native-realm-catalog.js";
+import type { ProgramObjects } from "./dynamic-value-kinds.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -141,6 +148,14 @@ export const realmIntrinsicHelper = (id: string): string => INTRINSIC_HELPER_PRE
 /** The intrinsic id a helper symbol reads, if it is one. */
 export const realmIntrinsicOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(INTRINSIC_HELPER_PREFIX) ? symbol.slice(INTRINSIC_HELPER_PREFIX.length) : undefined;
+
+/** Select the same singleton with the property access guarantees proved for this source program. */
+export function sourceRealmSelector(symbol: string, objects: ProgramObjects): number | undefined {
+  const id = realmIntrinsicOfHelper(symbol);
+  if (id === MATH_ID && objects.mathOwnProperties) return MATH_OWN_PROPERTIES_SELECTOR;
+  if (id === "%Object%" && objects.mutableObjectStatics) return MUTABLE_OBJECT_SELECTOR;
+  return id === undefined ? undefined : realmIntrinsicSelector(id);
+}
 
 /**
  * (#7354 G1, #7350 B3a) The realm constructor `value` is, when its definition (through its coercions) is the front

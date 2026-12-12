@@ -124,8 +124,7 @@ import {
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
   realmIntrinsicSelector,
-  MATH_ID,
-  MATH_OWN_PROPERTIES_SELECTOR,
+  NATIVE_INTRINSIC_SELECTORS,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_ID,
@@ -175,6 +174,7 @@ import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
+  readonly intrinsicSelectors: ReadonlySet<number>;
   readonly symbolBox?: FunctionReservation;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
@@ -1047,7 +1047,7 @@ const ROWS = {
   },
   "js.object.intrinsic": {
     signature: { params: [I32], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => {
+    body: ({ kernel, intrinsicSelectors }, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, kernel);
       // (#7561, #7609) A held object (a prototype, the global object), (#7574) and the realm's root where the program
       // can obtain it. (#7557) Function.prototype, the bootstrap entry (named by its behavior, aliased by its id), is a
@@ -1080,10 +1080,10 @@ const ROWS = {
         const instrs = value(id);
         if (!instrs) return [];
         const identity = { selector: realmIntrinsicSelector(id), value: instrs };
-        return id === MATH_ID &&
-          kernel.requests.requirements.objects?.some((row) => row.id === id && row.ordinaryProperties)
-          ? [identity, { selector: MATH_OWN_PROPERTIES_SELECTOR, value: instrs }]
-          : [identity];
+        const aliases = [...intrinsicSelectors].filter(
+          (selector) => selector !== identity.selector && NATIVE_INTRINSIC_SELECTORS[selector] === id,
+        );
+        return [identity, ...aliases.map((selector) => ({ selector, value: instrs }))];
       });
       return { ...buildSourceObjectIntrinsicDefinition({ values: intrinsicValues }), intrinsicValues };
     },
