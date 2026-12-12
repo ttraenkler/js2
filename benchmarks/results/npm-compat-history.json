@@ -57018,6 +57018,22 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-12T15:47:33.878Z",
+      "sourceRevision": "9fc113ab1de0a2f478cbeaac4a139741d514a7b3",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.0004865205744893835
+          },
+          "standalone": {}
+        }
+      }
     }
   ]
 }
