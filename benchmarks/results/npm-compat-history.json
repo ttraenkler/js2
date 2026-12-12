@@ -56783,6 +56783,22 @@
           "standalone": {}
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-12T13:30:53.011Z",
+      "sourceRevision": "4eeeeaa5e9037af92d7c8d6ac8fd5fb01366a52b",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.000458051264590452
+          },
+          "standalone": {}
+        }
+      }
     }
   ]
 }
