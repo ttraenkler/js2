@@ -1,10 +1,10 @@
 ---
 id: 7915
 title: "Native realm: complete intrinsic rows, so a member query on Date.prototype, RegExp.prototype, Math, Object or the global object stops trapping"
-status: backlog
+status: in-progress
 sprint: Backlog
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-12
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -20,7 +20,33 @@ related: [7350, 7739, 7897, 7609, 7561, 7816, 7566]
 
 # #7915: complete intrinsic rows in the native realm
 
-Plan only. The lead reviews it before any code is written.
+The lead approved S1 for implementation on 2026-12-12. S2–S5 remain planned.
+
+### S1 implementation on `838d7d6b`
+
+The Prepared realm now pins the catalogued Date.prototype and RegExp.prototype string methods through the family
+pinning table. The Annex B property `toGMTString` refers to the same function as `toUTCString`. Replacing either
+property preserves the other's value. A method whose algorithm is unavailable still aborts when called.
+
+Both prototype objects retain their partial-row guards. RegExp still lacks `compile` and symbol methods, and Date
+still lacks its symbol method. The existing RegExp fixed-property rules remain in force. New function selectors follow
+the existing Math own-properties selector, so previously compiled Math selections keep their meaning.
+
+The original ES5 descriptor test `15.2.3.3-4-167` reads the RegExp constructor's prototype without a RegExp
+allocation. Its IR contains a read of `prototype` and a descriptor query for `toString`. Pinning now accounts for a
+prototype read through a constructor alias, and for a computed key on an identified constructor. An unrelated
+computed property read does not by itself pin that constructor's methods. An opaque Script-binding read combined
+with an unknown key can still reach the row's named abort.
+
+The 805 Prepared proving programs produced the same outcomes as the base, including 753 byte-identical binaries,
+51 matching refusals and one matching compiler exception. The descriptor, alias, mutation and call witnesses are
+in `tests/issue-7915-intrinsic-method-descriptors.test.ts`. A separate Node 25.9.0 reference run verified all 47
+string-named Date.prototype descriptors available in that engine and 14 RegExp.prototype descriptors (all except
+`compile`) against compiler bundle `3fb3c993`.
+
+The official December 12 ES5 failure ledger identified 92 Date.prototype or RegExp.prototype cases. All 92 failed on
+`838d7d6b` with the original harness. S1 passes 57 of the same files. The remaining 35 produce run-time failures,
+including four that were rerun individually after reaching the parallel compilation time limit.
 
 **Line references** are against main `2958a098` (2026-12-07). Measurements name their own base.
 

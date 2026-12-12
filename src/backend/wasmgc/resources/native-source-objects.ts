@@ -123,6 +123,7 @@ import {
   DATE_PROTOTYPE_ID,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
+  realmIntrinsicSelector,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
@@ -1046,10 +1047,10 @@ const ROWS = {
           ]
         );
       };
-      const intrinsicValues = NATIVE_VALUE_INTRINSICS.flatMap((id, selector) => {
+      const intrinsicValues = NATIVE_VALUE_INTRINSICS.flatMap((id) => {
         const instrs = value(id);
         if (!instrs) return [];
-        const identity = { selector, value: instrs };
+        const identity = { selector: realmIntrinsicSelector(id), value: instrs };
         return id === MATH_ID &&
           kernel.requests.requirements.objects?.some((row) => row.id === id && row.ordinaryProperties)
           ? [identity, { selector: MATH_OWN_PROPERTIES_SELECTOR, value: instrs }]
