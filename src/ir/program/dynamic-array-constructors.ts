@@ -8,17 +8,27 @@
  * answer alike, NewTarget being the active function): no argument is an empty array; one number argument is
  * ArrayCreate of it, whose realm body throws the realm's RangeError for a number that is no array length; one argument
  * of any other kind, or several, is an array of them. Any other callee holding the constructor (through a variable)
- * reaches the dispatcher, whose built-in arm is the run-time abort.
+ * reaches the realm caller with the already evaluated argument vector.
  *
  * The values of both are already evaluated (the front end, left to right), and defining them after is the same: a
  * fresh array runs no program code on a define (CreateDataProperty, never [[Set]], so no setter of Array.prototype).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
-import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import {
+  argumentCount,
+  argumentOf,
+  realmCall,
+  type RealmConstruction,
+  type RealmConstructionBuilders,
+} from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
+
+import { forEachArgument } from "./dynamic-index-loop.js";
+import { defineIndex } from "./dynamic-array-like.js";
+import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 
 type ArrayBuilders = RealmConstructionBuilders & {
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
@@ -38,6 +48,42 @@ export function dynamicArrayConstruction(
     return [...b.toNumber(instr, value, length), realmCall("js.object.create-array", [length], r)];
   };
   return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
+}
+
+/** Array called through a function value. Only a sole Number denotes an array length. */
+export function arrayFromArgumentVector(
+  b: FunctionMethodBuilders,
+  instr: Extract<IrInstr, { kind: "call" }>,
+  vector: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [count, one, single] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    argumentCount(vector, count),
+    numberConst(1, one),
+    { kind: "binary", op: "f64.eq", lhs: count, rhs: one, result: single, resultType: BOOLEAN },
+    b.branch(
+      single,
+      (r) => {
+        const first = argumentOf(b, vector, 0);
+        return [...first.instrs, ...dynamicArrayConstruction(b, { ...instr, result: r }, [first.value])];
+      },
+      (r) => {
+        const [array, zero, descriptor] = [b.fresh(), b.fresh(), b.fresh()];
+        return [
+          realmCall("js.object.create-array", [count], array),
+          numberConst(0, zero),
+          numberConst(FULL_DATA_DESCRIPTOR, descriptor),
+          ...forEachArgument(b, "Array element", vector, zero, count, (value, index) =>
+            defineIndex(b, array, index, value, descriptor),
+          ),
+          carried(array, r),
+        ];
+      },
+      result,
+      CARRIER,
+    ),
+  ];
 }
 
 /** (#7579) The front end's array literal call (`ARRAY_LITERAL_HELPER`): its length, then key-value pairs. */

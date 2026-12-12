@@ -4,12 +4,13 @@
  * calls it with a built-in, the call's `this` (any value) and the call's argument vector. The body is one identity
  * ladder: (#7560) Function.prototype's `call`, `apply` and `bind` and a bound function where the source spells them
  * ({@link functionMethodRungs}), then every built-in a value of the program may be ({@link valueRungs}, the same
- * algorithms a method call writes at its site); any other built-in is the run-time abort, as it was before the caller
- * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
+ * algorithms a method call writes at its site); the variadic constructor and static calls consume the argument vector directly.
+ * Only non-constructible methods enter {@link heldNonConstructors}.
  */
 import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
+import { arrayFromArgumentVector } from "./dynamic-array-constructors.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { functionMethodRungs, type CallerCall, type FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
@@ -64,13 +65,14 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
       CARRIER,
     )(r),
   ];
-  if (!holdsFromCharCode(b.program)) return fixed(instr.result!);
-  return builtinMethodChain(
-    b,
-    [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, instr, vector, r))],
-    fixed,
-    CARRIER,
-  )(instr.result!);
+  const variadic = [];
+  if (b.program.objects.realmFamilies.has("array"))
+    variadic.push(() => identityTest(b, instr, "%Array%", callee, (r) => arrayFromArgumentVector(b, instr, vector, r)));
+  if (holdsFromCharCode(b.program))
+    variadic.push(() =>
+      identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, instr, vector, r)),
+    );
+  return builtinMethodChain(b, variadic, fixed, CARRIER)(instr.result!);
 }
 
 /** Convert the argument vector left to right into one preallocated UTF-16 array. */

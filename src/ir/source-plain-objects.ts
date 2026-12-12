@@ -115,6 +115,8 @@ export function programObjects(
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
   let readsObjectValue = false;
+  let readsArrayValue = false;
+  let readsComputedKey = false;
   const memberNames = new Set<string>();
   let readsString = false;
   let namesFromCharCode = false;
@@ -168,6 +170,7 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
+    if (ctor?.family === "array") readsArrayValue ||= !isInertIntrinsicUse(node as ts.Identifier);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
       const keys: ts.Node[] = [];
       const knownValueOf = everyYieldedValue(node.left, (operand) => {
@@ -240,8 +243,11 @@ export function programObjects(
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
     if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
-    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
-      memberNames.add(node.argumentExpression.text);
+    if (ts.isElementAccessExpression(node)) {
+      const key = skipOuterExpressions(node.argumentExpression);
+      if (ts.isStringLiteralLike(key)) memberNames.add(key.text);
+      else if (!ts.isNumericLiteral(key)) readsComputedKey = true;
+    }
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
@@ -317,6 +323,8 @@ export function programObjects(
     realmFamilies,
     mathOwnProperties,
     mutableObjectStatics: readsObjectValue && !foldsObjectStatic,
+    arrayConstructorValue:
+      realmFamilies.has("array") && (readsArrayValue || memberNames.has("constructor") || readsComputedKey),
     wrappers,
     bigintPrototype,
     mayHoldStringObjects,

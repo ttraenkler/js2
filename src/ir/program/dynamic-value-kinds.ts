@@ -195,6 +195,8 @@ export interface ProgramObjects {
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
+  /** A bare or computed property read can pass the Array constructor to an indirect call. */
+  readonly arrayConstructorValue?: boolean;
   readonly globalObject: boolean;
   readonly argumentsObjects?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
@@ -255,6 +257,7 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
+  objects.arrayConstructorValue === true ||
   objects.methodValues.size > 0 ||
   objects.realmFamilies.has("function");
 

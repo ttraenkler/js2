@@ -630,7 +630,9 @@ function operands(
       if (!row.identityOnly) return [];
       const keys = pack.requests.requirements.intrinsics.filter(
         (member) =>
-          member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName),
+          (member.behavior === "object-prototype-method" ||
+            member.id === `%Function.prototype.${member.initialName}%`) &&
+          provesConstructorOwnMiss(row.id, member.initialName),
       );
       return keys.length
         ? [
