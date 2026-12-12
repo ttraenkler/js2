@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
 import { ts } from "../../ts-api.js";
-import type { WithVarInitializer } from "../../shared/var-declaration-lists.js";
+import {
+  preparedWithBindingName,
+  preparedWithVarInitializers,
+  type WithVarInitializer,
+} from "../../shared/var-declaration-lists.js";
 import { PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
@@ -38,23 +43,58 @@ export function closedWithEnvironment(
   return { statements: statement.statement.statements, fields };
 }
 
-/** Declaration instantiation has already established the outer bindings. Only initialized
- * declarations perform a write. Resolve the reference before evaluating its initializer. */
-export function emitWithVarBody(
-  expression: ts.Expression,
-  writes: readonly WithVarInitializer[],
+type Mutation = NonNullable<ReturnType<typeof withMutation>>;
+type WithWrite = WithVarInitializer | Mutation;
+
+export function preparedWithWrites(body: ts.Statement, allowVar: boolean): readonly WithWrite[] | undefined {
+  const mutation = withMutation(body);
+  return mutation ? [mutation] : allowVar ? preparedWithVarInitializers(body) : undefined;
+}
+
+/** Resolve each reference before reading the property or evaluating an initializer.
+ * A getter may delete its property; PutValue still uses the original receiver. */
+export function emitPreparedWithWrites(
+  receiverValue: IrValueId,
+  writes: readonly WithWrite[],
   builder: IrFunctionBuilder,
   lowerValue: (expr: ts.Expression) => IrValueId,
-  assignOuter: (name: ts.Identifier, rhs: ts.Expression) => void,
+  mutateMember: (write: Mutation, member: { target: IrValueId; key: IrValueId; sloppy: boolean }) => void,
+  writeOuter: (write: WithWrite) => void,
 ): void {
-  const receiver = builder.emitCall(irRuntimeFuncRef(PREPARED_WITH_OBJECT), [lowerValue(expression)], irDynamic());
-  if (receiver === null) throw new Error("Prepared with ToObject has no result");
-  for (const { name, initializer } of writes) {
-    const key = builder.emitBox(builder.emitStringConst(name.text), irDynamic(JS_TAG_IDS.String));
+  const target = builder.emitCall(irRuntimeFuncRef(PREPARED_WITH_OBJECT), [receiverValue], irDynamic());
+  if (target === null) throw new Error("Prepared with ToObject has no result");
+  for (const write of writes) {
+    const key = builder.emitBox(builder.emitStringConst(write.name.text), irDynamic(JS_TAG_IDS.String));
     builder.emitIfStmt({
-      cond: emitPreparedHasProperty(builder, receiver, key),
-      then: builder.collectBodyInstrs(() => builder.emitDynMemberSet(receiver, key, lowerValue(initializer), true)),
-      else: builder.collectBodyInstrs(() => assignOuter(name, initializer)),
+      cond: emitPreparedHasProperty(builder, target, key),
+      then: builder.collectBodyInstrs(() => {
+        if ("expr" in write) mutateMember(write, { target, key, sloppy: true });
+        else builder.emitDynMemberSet(target, key, lowerValue(write.initializer), true);
+      }),
+      else: builder.collectBodyInstrs(() => writeOuter(write)),
     });
+  }
+}
+
+/** A discarded mutation whose operands require only one name lookup in the with environment. */
+function withMutation(body: ts.Statement) {
+  while (ts.isBlock(body) && body.statements.length === 1) body = body.statements[0]!;
+  if (!ts.isExpressionStatement(body)) return;
+  const expr = body.expression;
+  if (ts.isBinaryExpression(expr)) {
+    if (
+      ts.isIdentifier(expr.left) &&
+      preparedWithBindingName(expr.left.text) &&
+      ts.isNumericLiteral(expr.right) &&
+      isNumberCompoundAssignOperator(expr.operatorToken.kind)
+    )
+      return { name: expr.left, rhs: expr.right, op: expr.operatorToken.kind, expr };
+  } else if (
+    (ts.isPostfixUnaryExpression(expr) || ts.isPrefixUnaryExpression(expr)) &&
+    (expr.operator === ts.SyntaxKind.PlusPlusToken || expr.operator === ts.SyntaxKind.MinusMinusToken) &&
+    ts.isIdentifier(expr.operand) &&
+    preparedWithBindingName(expr.operand.text)
+  ) {
+    return { name: expr.operand, rhs: null, op: expr.operator, expr };
   }
 }
