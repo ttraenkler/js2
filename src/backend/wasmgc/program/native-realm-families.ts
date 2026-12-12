@@ -10,8 +10,10 @@ import {
   OBJECT_PROTOTYPE_ID,
   type NativeRealmIntrinsic,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import type { NativeRealmDescription } from "../../../ir/program/native-realm-requirements.js";
 import type {
   NativeBuiltinFunctionRequirements,
+  NativeBuiltinObject,
   NativeBuiltinProperty,
 } from "../resources/native-builtin-function-requests.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
@@ -28,6 +30,22 @@ const SEEDED_BY_THE_KERNEL = new Set(["length", "name"]);
 
 /** The kernel's name of the realm object `id`: the root is its `object-prototype`. */
 const kernelId = (id: string): string => (id === OBJECT_PROTOTYPE_ID ? "object-prototype" : id);
+
+/**
+ * (#7489) The realm's entry or object for a catalog id, `undefined` where the realm does not hold its value (`values`, the
+ * realm description's `heldValueIds`): a bootstrap function's entry is named by its behavior.
+ */
+export function realmEntryOf(
+  { catalog }: NativeRealmDescription,
+  values: ReadonlySet<string>,
+): (id: string) => string | undefined {
+  return (id) =>
+    catalog.bootstrap.includes(id)
+      ? catalog.intrinsics.find((row) => row.id === id)?.callable?.implementation
+      : values.has(id)
+        ? id
+        : undefined;
+}
 
 /**
  * A held row's own properties beyond `length` and `name`, as the kernel defines them (catalog order). `entryOf` names
@@ -91,7 +109,7 @@ export const holdsFixedProperty = (row: NativeRealmIntrinsic): boolean =>
 export function familyObjects(
   heldRows: readonly NativeRealmIntrinsic[],
   entryOf: (id: string) => string | undefined,
-  scriptProperties: readonly string[] | undefined,
+  { scriptProperties, createdProperties }: Pick<NativeBuiltinObject, "scriptProperties" | "createdProperties">,
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
@@ -103,6 +121,7 @@ export function familyObjects(
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
       properties: familyProperties(row, entryOf, true),
       ...(row.id === GLOBAL_OBJECT_ID && scriptProperties?.length ? { scriptProperties } : {}),
+      ...(row.id === GLOBAL_OBJECT_ID && createdProperties?.length ? { createdProperties } : {}),
       ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),

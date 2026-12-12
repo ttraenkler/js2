@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7699 — on the Prepared path `new RegExp(p[, f])` and `RegExp(p[, f])` build the realm RegExp object at run time:
-// ToString of the pattern and the flags (`undefined` is ""), the flag parse and the run-time pattern compile (a
-// SyntaxError a source `catch` catches), then an object on which `.test`, `.exec` and `lastIndex` work. A RegExp
-// pattern, a pattern the run-time compiler does not model and, where the program calls `exec`, a pattern that may
-// name a group are the run-time abort. Each compile takes about 20 s, so the sub-checks are batched.
+// #7699 / #7808 — runtime RegExp construction and cloning through the Prepared standalone path.
 import { afterEach, expect, it, vi } from "vitest";
 import {
   abortBodies,
@@ -54,6 +50,9 @@ var calls = "";
 var p = { toString: function () { calls += "p"; return "b"; } };
 var f = { toString: function () { calls += "f"; return "y"; } };
 var y = new RegExp(p, f);
+try { RegExp({ toString: function () { throw "pattern"; } }, { toString: function () { calls += "!"; return ""; } }); }
+catch (e) { out += "," + e + calls; }
+try { new RegExp("a", { toString: function () {} }); } catch (e) { out += "," + (e instanceof SyntaxError); }
 out += "," + calls + y.test("ab") + y.lastIndex + y.test("b") + y.lastIndex;
 out += "," + new RegExp("(?<n>a)").test("ba");`),
   SLOW,
@@ -76,13 +75,23 @@ out += "," + d.value + d.writable + d.enumerable + d.configurable;`);
 );
 
 const OUTSIDE = "RegExp pattern outside the run-time compiler";
-const UNBUILT = "RegExp whose exec or replace result may need groups or indices (a d flag or a `(?<` in the pattern)";
+it(
+  "supports a named constructor alongside an independent exec and dynamic General_Category",
+  async () => {
+    await agreesWithNode(String.raw`function make(p, flags) { return new RegExp(p, flags); }
+var named = make("(?<n>a)", "");
+var out = /b/.exec("b")[0] + ":" + named.exec("a").groups.n;
+out += ":" + make("\\p{L}", "u").test("é");`);
+  },
+  SLOW,
+);
 it.each([
-  ["a RegExp pattern", `var r = new RegExp(/a/);`, "RegExp construction from a RegExp"],
   ["a v-flag pattern", `var r = new RegExp("a", "v");`, OUTSIDE],
-  ["a Unicode property", `var r = new RegExp("\\\\p{L}", "u");`, OUTSIDE],
-  ["a named group where exec is called", `var r = new RegExp("(?<n>a)"); var m = /b/.exec("b");`, UNBUILT],
-  ["a d flag where exec is called", `var r = new RegExp("a", "d"); var m = r.exec("a");`, UNBUILT],
+  [
+    "a d flag where exec is called",
+    `var r = new RegExp("a", "d"); var m = r.exec("a");`,
+    "RegExp whose exec result needs indices (d flag)",
+  ],
 ])(
   "%s is the run-time abort",
   async (_, source, reason) => {
@@ -108,5 +117,21 @@ out += ":" + pattern("a|b", "i").test("B") + pattern("a.|b", "").test("ax")
 var g = pattern("a|b", "g"); g.lastIndex = 1; out += ":" + g.test("a") + ":" + g.lastIndex;
 var syntax = false; try { pattern("a|(", ""); } catch (e) { syntax = e instanceof SyntaxError; }
 out += ":" + syntax;`),
+  SLOW,
+);
+
+it(
+  "distinguishes function calls from construction and reads the internal source and flags",
+  async () =>
+    agreesWithNode(`var rx = /a/gi; rx.lastIndex = 3;
+var trace = {value: ""};
+var out = String(RegExp(rx) === rx) + (RegExp(rx, undefined) === rx);
+Object.defineProperty(rx, "source", {get: function () {throw "source";}});
+Object.defineProperty(rx, "flags", {get: function () {throw "flags";}});
+Object.defineProperty(rx, "constructor", {get: function () {trace.value += "c"; return Object;}});
+var a = new RegExp(rx); var b = RegExp(rx); var c = RegExp(rx, "");
+out += ":" + (a !== rx) + (b !== rx) + (c !== rx) + ":" + trace.value;
+out += ":" + a.lastIndex + b.lastIndex + rx.lastIndex + ":" + a.test("A") + b.test("A") + c.test("A");
+var raw = new RegExp("[/]", "g"); out += ":" + new RegExp(raw, "i").test("/");`),
   SLOW,
 );

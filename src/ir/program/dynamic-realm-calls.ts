@@ -6,7 +6,13 @@
  * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
+import {
+  irClosureMethodReference,
+  IR_CLOSURE_APPLY_ARGUMENTS,
+  IR_CLOSURE_ARGUMENT,
+  IR_CLOSURE_ARGUMENT_COUNT,
+  IR_CLOSURE_ARGUMENTS,
+} from "../core/closure-invocation-callables.js";
 import type { IrType } from "../core/types.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
@@ -19,7 +25,8 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
@@ -53,9 +60,55 @@ export const closureCall = (
   resultType,
 });
 
+/**
+ * (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result`. A program without function
+ * values has no closure dispatcher, so the callback can only be a built-in: `method`'s abort.
+ */
+export function callbackCall(
+  b: Pick<ObjectStaticBuilders, "program" | "abort">,
+  instr: IrInstr,
+  method: string,
+  callee: IrValueId,
+  self: IrValueId,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  if (!b.program.objects.functions)
+    return b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
+  const target = irClosureMethodReference(args.length);
+  return [{ kind: "call", target, args: [self, callee, ...args], result, resultType: CARRIER }];
+}
+
 /** The number of arguments in a caller vector as an f64. */
 export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
   closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], result, F64);
+
+/** Element `index` of the argument vector `vector` (`undefined` past its end). */
+export function argumentOf(b: { readonly fresh: () => IrValueId }, vector: IrValueId, index: number) {
+  const [position, value] = [b.fresh(), b.fresh()];
+  return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
+}
+
+/**
+ * Call(`callee`, `thisArg`, list) into `result`, where list is `head`'s elements from `from` followed by `tail`'s
+ * (null: none).
+ */
+export function callSpliced(
+  b: { readonly fresh: () => IrValueId },
+  callee: IrValueId,
+  thisArg: IrValueId,
+  head: IrValueId,
+  from: number,
+  tail: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [start, list] = [b.fresh(), b.fresh()];
+  return [
+    numberConst(from, start),
+    closureCall(IR_CLOSURE_ARGUMENTS, [head, start, tail], list),
+    closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [callee, thisArg, list], result),
+  ];
+}
 
 /** A named Get: the instructions that build its key, the `key`, and the Get itself. */
 export interface NamedGet {
@@ -264,15 +317,28 @@ export interface StringObjectTest {
   readonly data: IrValueId;
 }
 
-/** Whether the object `object` is a String object (its wrapped data is a string). */
-export function isStringObject(b: StringObjectBuilders, instr: IrInstr, object: IrValueId): StringObjectTest {
+/**
+ * Whether the object `object` is a String object (its wrapped data is a string). With `inheritedKey`, whether the
+ * prototype chain reaches a String wrapper that supplies that virtual index (`WRAPPER_DATA.stringIndexChain`).
+ */
+export function isStringObject(
+  b: StringObjectBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  inheritedKey?: IrValueId,
+): StringObjectTest {
   const [absent, data, string] = [b.fresh(), b.fresh(), b.fresh()];
   return {
     data,
     string,
     instrs: [
       { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-      ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
+      ...b.selectorCall(
+        "js.object.wrapper-data",
+        [object, inheritedKey ?? absent],
+        inheritedKey === undefined ? WRAPPER_DATA.slot : WRAPPER_DATA.stringIndexChain,
+        data,
+      ),
       b.intrinsic(instr, "js.value.is_string", [data], string),
     ],
   };
@@ -284,8 +350,9 @@ export function stringObjectHasIndices(
   instr: IrInstr,
   object: IrValueId,
   indexed: IrValueId,
+  inheritedKey?: IrValueId,
 ): IrInstr[] {
-  const { data, string, instrs } = isStringObject(b, instr, object);
+  const { data, string, instrs } = isStringObject(b, instr, object, inheritedKey);
   const characters = b.fresh();
   return [
     ...instrs,

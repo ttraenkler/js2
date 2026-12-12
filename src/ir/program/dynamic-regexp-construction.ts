@@ -1,20 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * (#7699) `new RegExp(p[, f])` and `RegExp(p[, f])` (§22.2.4.1) for a `p` that is no RegExp object: RegExpInitialize's
- * ToString of the pattern, then of the flags (`undefined` or absent is ""), and the realm's
- * `js.object.construct-regexp`, which parses the flags, compiles the pattern at run time (a SyntaxError for an invalid
- * one) and allocates the realm RegExp object. A call and a construct answer alike: a call returns `p` itself only when
- * `p` is a RegExp, which aborts here, as does every RegExp `p` (IsRegExp's copy of its source and flags). Each cause the
- * realm refuses is its own abort: a pattern the run-time compiler does not model (its `null`) and, where the program
- * holds `exec`, whose match builds no `groups` or `indices`, a RegExp whose match may need them (its `undefined`).
- */
+/** RegExp(pattern, flags) and new RegExp(pattern, flags), ECMAScript §22.2.4.1. */
+import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { isRealmRegExp } from "./dynamic-regexp-test.js";
+import { getNamed, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { hasDefaultRegExpMatch, isRealmRegExp } from "./dynamic-regexp-test.js";
+import { gap } from "./dynamic-value-gap.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsRegExpReplace } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
+import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
+import { BOOLEAN, CARRIER, STRING, booleanConst, carried } from "./dynamic-value-types.js";
 
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
 function initializerString(
@@ -39,37 +33,113 @@ export function dynamicRegExpConstruction(
   args: readonly IrValueId[],
 ): IrInstr[] {
   const [pattern, flags] = args;
-  const made = b.fresh();
-  const built: Arm = (r) => [carried(made, r)];
-  // The realm's `undefined` where `exec` or (#7700) `replace` may run, which build no `groups`: the scan for `(?<`
-  // over-approximates a named group (`[(?<]x` matches too).
-  const answered: Arm = holdsRegExpReplace(b.program.objects)
-    ? (r) => {
-        const unbuilt = b.fresh();
-        const reason =
-          "RegExp whose exec or replace result may need groups or indices (a d flag or a `(?<` in the pattern)";
-        return [
-          ...b.anyKind(instr, ["undefined"], made, unbuilt),
-          b.branch(unbuilt, (s) => b.abort(instr, reason, s), built, r, CARRIER),
-        ];
-      }
-    : built;
-  const construct: Arm = (r) => {
-    const [source, flagText, outside] = [b.fresh(), b.fresh(), b.fresh()];
+  const finish = (source: IrValueId, flagText: IrValueId, r: IrValueId): IrInstr[] => {
+    const made = b.fresh();
+    const built: Arm = (r) => [carried(made, r)];
+    // The realm returns its undefined sentinel for an unsupported indices result.
+    const answered: Arm = holdsFamily(b.program, "regexp")
+      ? (r) => {
+          const unbuilt = b.fresh();
+          const reason = "RegExp whose exec result needs indices (d flag)";
+          return [
+            ...b.anyKind(instr, ["undefined"], made, unbuilt),
+            b.branch(unbuilt, (s) => b.abort(instr, reason, s), built, r, CARRIER),
+          ];
+        }
+      : built;
+    const outside = b.fresh();
     return [
-      ...initializerString(b, instr, pattern, source),
-      ...initializerString(b, instr, flags, flagText),
       realmCall("js.object.construct-regexp", [source, flagText], made),
       { kind: "unary", op: "ref.is_null", rand: made, result: outside, resultType: BOOLEAN },
       b.branch(outside, (s) => b.abort(instr, "RegExp pattern outside the run-time compiler", s), answered, r, CARRIER),
     ];
   };
-  if (pattern === undefined || !b.kinds.kindsOf(pattern).includes("object")) return construct(instr.result!);
-  // IsRegExp (§7.2.8) reads @@match first, but this path refuses every read of `Symbol` (it is not in scope), so no
-  // object here can carry @@match: the realm's [[RegExpMatcher]] test is exact.
-  const copies = b.fresh();
+  const initialize = (p: IrValueId | undefined, f: IrValueId | undefined, r: IrValueId): IrInstr[] => {
+    const [source, flagText] = [b.fresh(), b.fresh()];
+    return [
+      ...initializerString(b, instr, p, source),
+      ...initializerString(b, instr, f, flagText),
+      ...finish(source, flagText, r),
+    ];
+  };
+  const construct: Arm = (r) => initialize(pattern, flags, r);
+  if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind]))
+    return construct(instr.result!);
+  // The realm does not expose a dynamically replaceable @@match. If it can
+  // be named, decline the operation before branching on any run-time value.
+  if (b.program.objects.namesSymbol) gap("RegExp construction with a possible Symbol.match override");
+
+  const get = (name: string, value: IrValueId) => {
+    const property = getNamed(b, pattern, name, value);
+    return [...property.instrs, property.get];
+  };
+  // Branded objects provide internal slots even if public source and flags are shadowed.
+  const copy: Arm = (r) => {
+    const flag = b.fresh();
+    return [
+      ...unlessUndefined(
+        b,
+        instr,
+        flags,
+        {
+          absent: (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
+          present: (held) => (s) => initializerString(b, instr, held, s),
+        },
+        flag,
+        CARRIER,
+      ),
+      ...finish(pattern, flag, r),
+    ];
+  };
+  // An ordinary object inheriting @@match uses observable Get(source), Get(flags),
+  // before either conversion. Explicit flags suppress the second property access.
+  const fromProperties: Arm = (r) => {
+    const [source, options] = [b.fresh(), b.fresh()];
+    return [
+      ...get("source", source),
+      ...unlessUndefined(
+        b,
+        instr,
+        flags,
+        {
+          absent: (s) => get("flags", s),
+          present: (held) => (s) => [carried(held, s)],
+        },
+        options,
+        CARRIER,
+      ),
+      ...initialize(source, options, r),
+    ];
+  };
+  const [branded, inherited, isRegExp] = [b.fresh(), b.fresh(), b.fresh()];
+  const allocate: Arm = (r) => [b.branch(branded, copy, fromProperties, r, CARRIER)];
+  const returnPattern: Arm = (r) => {
+    const [actual, intrinsic] = [b.fresh(), b.fresh()];
+    return [
+      ...get("constructor", actual),
+      ...b.realmIntrinsic(REGEXP_ID, intrinsic),
+      b.intrinsic(instr, "js.value.strict_eq", [actual, intrinsic], r),
+    ];
+  };
+  const fromRegExp: Arm = (r) => {
+    if (instr.kind !== "call") return allocate(r);
+    const same = b.fresh();
+    return [
+      ...unlessUndefined(
+        b,
+        instr,
+        flags,
+        { absent: returnPattern, present: () => (s) => [booleanConst(false, s)] },
+        same,
+        BOOLEAN,
+      ),
+      b.branch(same, (s) => [carried(pattern, s)], allocate, r, CARRIER),
+    ];
+  };
   return [
-    ...isRealmRegExp(b, instr, pattern, copies),
-    b.branch(copies, (r) => b.abort(instr, "RegExp construction from a RegExp", r), construct, instr.result!, CARRIER),
+    ...isRealmRegExp(b, instr, pattern, branded),
+    ...hasDefaultRegExpMatch(b, instr, pattern, inherited),
+    { kind: "binary", op: "i32.or", lhs: branded, rhs: inherited, result: isRegExp, resultType: BOOLEAN },
+    b.branch(isRegExp, fromRegExp, construct, instr.result!, CARRIER),
   ];
 }

@@ -117,7 +117,20 @@ it(
 );
 
 it(
-  "an own property on the RegExp, a function replacement and a string search value abort at run time",
+  "replaces with named captures from literal and constructed patterns",
+  async () => {
+    await agreesWithNode(`
+var named = /(?<x>a)/;
+function replace(s) { return s.replace(/a/g, "b"); }
+var out = replace("aa") + named.test("a") + "aa".replace(named, "$<x>!");
+var constructed = new RegExp("(?<x>a)", "g");
+out += "|" + "aa".replace(constructed, "[$<x>]");`);
+  },
+  SLOW,
+);
+
+it(
+  "an own property on the RegExp, a function replacement and a string search's '$' template abort at run time",
   async () => {
     // Get(R, "flags") would see an own `global` (or `flags`, `unicode`, …), and an own `exec` replaces RegExpExec's.
     // (`global: true` on a non-global RegExp never terminates in node: its built-in exec keeps matching at 0.)
@@ -135,27 +148,12 @@ it(
       deferred(),
       "String.prototype.replace with a function replacement",
     );
+    // (#7931) A string search runs (tests/prepared-string-replace-string-search.test.ts) unless its template needs
+    // GetSubstitution.
     await abortsAtRunTime(
-      `var re = /x/; "a".replace("a", "b");`,
+      `var re = /x/; function r(s) { return s.replace("a", "$&"); } var out = r("aa");`,
       deferred(),
-      "String.prototype.replace with a search value that is not a RegExp",
-    );
-    await abortsAtRunTime(
-      `function r(s) { return s.replace("a", "b"); } var out = r("aa");`,
-      deferred(),
-      "String.prototype.replace with a search value that is not a RegExp",
-    );
-    // `$<name>` would need the match's namedCaptures, which the realm does not build.
-    await abortsAtRunTime(
-      `var named = /(?<x>a)/; function r(s) { return s.replace(/a/g, "b"); } var out = r("aa") + named.test("a");`,
-      deferred(),
-      "String.prototype.replace in a program whose RegExp literals may name a group",
-    );
-    // (#7699) A constructed pattern that may name a group: the realm's construction answers no RegExp for it.
-    await abortsAtRunTime(
-      `var named = new RegExp("(?<x>a)"); var out = "aa".replace(/a/g, "b");`,
-      deferred(),
-      "RegExp whose exec or replace result may need groups or indices (a d flag or a \`(?<\` in the pattern)",
+      "String.prototype.replace with a string search and a replacement template that holds '$'",
     );
     // RegExp.prototype.exec replaced through the prototype: RegExpExec would call it. (#7826) %RegExp.prototype% is
     // fixed, so the write itself aborts in the kernel's named abort of the row. Node runs this in a fresh realm, so

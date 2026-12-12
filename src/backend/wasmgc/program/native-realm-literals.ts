@@ -4,6 +4,7 @@ import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
   heldCatalogRowTexts,
+  unheldKeysOf,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
@@ -35,6 +36,7 @@ export function planNativeRealmLiterals(
   const prior = cache.get(requirements)?.get(utf8Storage);
   if (prior) return prior;
   const heldRows = heldCatalogRows(requirements.description);
+  const unheld = unheldKeysOf(requirements.description);
   const texts = [
     ...new Set([
       "TypeError",
@@ -42,7 +44,10 @@ export function planNativeRealmLiterals(
       ...NATIVE_BUILTIN_FUNCTION_LITERALS,
       ...NATIVE_OBJECT_DESCRIPTOR_LITERALS,
       ...(requirements.description.scriptProperties ?? []),
+      ...(requirements.description.createdProperties ?? []),
       ...nativeSourceObjectLiterals(requirements.description.objectUses.map((use) => use.feature)),
+      // (#7692) The keys the realm left out, where the program asks whether a key names one.
+      ...(unheld ? [...unheld.anyReceiver, ...unheld.objects.flatMap(({ keys }) => keys)] : []),
       // (#7354 A1) The array define's messages, where the realm holds arrays.
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7739) The `source` getter's answer for %RegExp.prototype%.

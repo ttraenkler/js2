@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
-import { buildObjectKeyClassification, buildObjectKeyMatch, type ObjectFindResources } from "./object-key-bodies.js";
+import {
+  advanceObjectPropertyProbe,
+  buildObjectKeyClassification,
+  startObjectPropertyProbe,
+  buildObjectKeyMatch,
+  type ObjectFindResources,
+} from "./object-key-bodies.js";
 
 export interface OrdinaryObjectCreateResources {
   readonly objectTypeIdx: TypeHandle;
@@ -49,7 +55,10 @@ export function buildOrdinaryObjectCreateBody(resources: OrdinaryObjectCreateRes
 }
 
 /** Canonical PropertyKey input; the legacy caller retains its existing coercion prefix. */
-export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertResources): Instr[] {
+export function buildOrdinaryObjectInsertBody(
+  resources: OrdinaryObjectInsertResources,
+  firstDeletedSlot?: number,
+): Instr[] {
   const {
     objectTypeIdx,
     propMapTypeIdx,
@@ -59,6 +68,65 @@ export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertRes
     nonExtensibleFlag: OBJ_FLAG_NONEXTENSIBLE,
     tombstoneFlag: FLAG_TOMBSTONE,
   } = resources;
+  const keyMatches = buildObjectKeyMatch(resources, 9, 13, 14, 10);
+  const isLive: Instr[] = [
+    { op: "local.get", index: 9 },
+    { op: "ref.as_non_null" },
+    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+    { op: "i32.const", value: FLAG_TOMBSTONE },
+    { op: "i32.and" },
+    { op: "i32.eqz" },
+  ];
+  // Zero means no deleted slot. Store slot + 1 so bucket zero is reusable.
+  const occupiedMatch: Instr[] =
+    firstDeletedSlot === undefined
+      ? [...keyMatches, ...isLive, { op: "i32.and" }]
+      : [
+          ...isLive,
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "i32" } },
+            then: keyMatches,
+            else: [
+              { op: "local.get", index: firstDeletedSlot },
+              { op: "i32.eqz" },
+              {
+                op: "if",
+                blockType: { kind: "empty" },
+                then: [
+                  { op: "local.get", index: 8 },
+                  { op: "i32.const", value: 1 },
+                  { op: "i32.add" },
+                  { op: "local.set", index: firstDeletedSlot },
+                ],
+              },
+              { op: "i32.const", value: 0 },
+            ],
+          },
+        ];
+  // Finding an empty bucket proves that no live entry with this key is further along the probe chain.
+  const reuseDeletedSlot: Instr[] =
+    firstDeletedSlot === undefined
+      ? []
+      : [
+          { op: "local.get", index: firstDeletedSlot },
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: [
+              { op: "local.get", index: firstDeletedSlot },
+              { op: "i32.const", value: 1 },
+              { op: "i32.sub" },
+              { op: "local.set", index: 8 },
+              { op: "local.get", index: 0 },
+              { op: "local.get", index: 0 },
+              { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 3 },
+              { op: "i32.const", value: 1 },
+              { op: "i32.sub" },
+              { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 3 },
+            ],
+          },
+        ];
   return [
     // (#2866) classify the search key → searchAny(12)/isSym(13)/symId(14)/fkey(10).
     // searchAny is the raw converted key (string OR $Symbol) — it is what gets
@@ -75,10 +143,7 @@ export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertRes
     { op: "local.set", index: 7 },
     // i = hash(key) & mask
     { op: "local.get", index: 1 },
-    { op: "call", funcIdx: objHashIdx },
-    { op: "local.get", index: 7 },
-    { op: "i32.and" },
-    { op: "local.set", index: 8 },
+    ...startObjectPropertyProbe(objHashIdx, 7, 8),
     {
       op: "block",
       blockType: { kind: "empty" },
@@ -97,15 +162,11 @@ export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertRes
             // sealed/preventExtensions/frozen object refuses NEW keys per ES
             // §10.4.7 [[DefineOwnProperty]] extensibility check — sloppy no-op
             // (strict throw deferred to #1473). Updates of existing keys are
-            // unaffected (they take the update-in-place branch below). A
-            // frozen object never reaches __obj_insert via __extern_set (the
-            // FROZEN gate there returns first), but __obj_insert is also
-            // called during __obj_grow rehash — where the table is rebuilt
-            // from existing live entries, all of which take the empty-slot
-            // branch. We must NOT refuse those, so the gate is keyed on the
-            // OBJECT's NON_EXTENSIBLE bit, which during a grow only matters
-            // when a non-extensible object grows (it can't — no new key was
-            // accepted, so load never rises to force a grow). Safe.
+            // unaffected (they take the update-in-place branch below). The
+            // direct backend's __obj_grow still replays live entries through
+            // here, so on a non-extensible receiver that grow would refuse
+            // them; the Prepared grow relocates entries without this gate
+            // (#7821).
             { op: "ref.is_null" },
             {
               op: "if",
@@ -120,6 +181,7 @@ export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertRes
                 // arr[i] = struct.new $PropEntry { searchAny, value, flags, seq,
                 //                                   get=null, set=null }  (#2866:
                 //   store the raw converted key — $AnyString or $Symbol)
+                ...reuseDeletedSlot,
                 { op: "local.get", index: 5 },
                 { op: "local.get", index: 8 },
                 { op: "local.get", index: 12 },
@@ -141,15 +203,7 @@ export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertRes
               ],
             },
             // occupied + LIVE + key matches → update in place  (#2866 key_match)
-            ...buildObjectKeyMatch(resources, 9, 13, 14, 10),
-            // AND not a tombstone
-            { op: "local.get", index: 9 },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
-            { op: "i32.const", value: FLAG_TOMBSTONE },
-            { op: "i32.and" },
-            { op: "i32.eqz" },
-            { op: "i32.and" },
+            ...occupiedMatch,
             {
               op: "if",
               blockType: { kind: "empty" },
@@ -168,12 +222,7 @@ export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertRes
               ],
             },
             // collision → i = (i + 1) & mask ; loop
-            { op: "local.get", index: 8 },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.get", index: 7 },
-            { op: "i32.and" },
-            { op: "local.set", index: 8 },
+            ...advanceObjectPropertyProbe(8, 7),
             { op: "br", depth: 0 },
           ],
         },
@@ -190,7 +239,6 @@ export function buildOrdinaryObjectGrowBody(resources: OrdinaryObjectGrowResourc
     propEntryTypeIdx,
     objInsertIdx,
     objFindIdx,
-    tombstoneFlag: FLAG_TOMBSTONE,
     accessorFlag: FLAG_ACCESSOR,
   } = resources;
   return [
@@ -218,6 +266,82 @@ export function buildOrdinaryObjectGrowBody(resources: OrdinaryObjectGrowResourc
     { op: "local.get", index: 0 },
     { op: "i32.const", value: 0 },
     { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 3 },
+    ...scanLivePropertyEntries(resources, [
+      // __obj_insert(o, extern.convert_any(e.key), e.value,
+      // e.flags, e.seq) — PRESERVE the original seq across the
+      // rehash so insertion order survives a resize (#1837)
+      { op: "local.get", index: 0 },
+      { op: "local.get", index: 5 },
+      { op: "ref.as_non_null" },
+      { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 0 },
+      { op: "extern.convert_any" },
+      { op: "local.get", index: 5 },
+      { op: "ref.as_non_null" },
+      { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 1 },
+      { op: "local.get", index: 5 },
+      { op: "ref.as_non_null" },
+      { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+      { op: "local.get", index: 5 },
+      { op: "ref.as_non_null" },
+      { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 3 }, // seq
+      { op: "call", funcIdx: objInsertIdx },
+      // __obj_insert preserves the common key/value/flags/seq
+      // fields but initializes accessor halves to null. During
+      // a rehash that would silently turn every existing
+      // accessor into a getter-less/setter-less property. Find
+      // the freshly inserted entry and copy both live halves.
+      { op: "local.get", index: 5 },
+      { op: "ref.as_non_null" },
+      { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+      { op: "i32.const", value: FLAG_ACCESSOR },
+      { op: "i32.and" },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          { op: "local.get", index: 0 },
+          { op: "local.get", index: 5 },
+          { op: "ref.as_non_null" },
+          { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 0 },
+          { op: "extern.convert_any" },
+          { op: "call", funcIdx: objFindIdx },
+          { op: "local.tee", index: 6 },
+          { op: "ref.is_null" },
+          { op: "i32.eqz" },
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: [
+              { op: "local.get", index: 6 },
+              { op: "ref.as_non_null" },
+              { op: "local.get", index: 5 },
+              { op: "ref.as_non_null" },
+              { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 4 },
+              { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 4 },
+              { op: "local.get", index: 6 },
+              { op: "ref.as_non_null" },
+              { op: "local.get", index: 5 },
+              { op: "ref.as_non_null" },
+              { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 5 },
+              { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 5 },
+            ],
+          },
+        ],
+      },
+    ]),
+  ];
+}
+
+/** Both grow layouts reserve old table (1), index (3), length (4) and current entry (5). */
+export function scanLivePropertyEntries(
+  {
+    propMapTypeIdx,
+    propEntryTypeIdx,
+    tombstoneFlag: FLAG_TOMBSTONE,
+  }: Pick<OrdinaryObjectGrowResources, "propMapTypeIdx" | "propEntryTypeIdx" | "tombstoneFlag">,
+  liveEntry: Instr[],
+): Instr[] {
+  return [
     // for i in 0..oldLen: replay live entries
     { op: "i32.const", value: 0 },
     { op: "local.set", index: 3 },
@@ -254,69 +378,7 @@ export function buildOrdinaryObjectGrowBody(resources: OrdinaryObjectGrowResourc
                 {
                   op: "if",
                   blockType: { kind: "empty" },
-                  then: [
-                    // __obj_insert(o, extern.convert_any(e.key), e.value,
-                    // e.flags, e.seq) — PRESERVE the original seq across the
-                    // rehash so insertion order survives a resize (#1837)
-                    { op: "local.get", index: 0 },
-                    { op: "local.get", index: 5 },
-                    { op: "ref.as_non_null" },
-                    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 0 },
-                    { op: "extern.convert_any" },
-                    { op: "local.get", index: 5 },
-                    { op: "ref.as_non_null" },
-                    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 1 },
-                    { op: "local.get", index: 5 },
-                    { op: "ref.as_non_null" },
-                    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
-                    { op: "local.get", index: 5 },
-                    { op: "ref.as_non_null" },
-                    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 3 }, // seq
-                    { op: "call", funcIdx: objInsertIdx },
-                    // __obj_insert preserves the common key/value/flags/seq
-                    // fields but initializes accessor halves to null. During
-                    // a rehash that would silently turn every existing
-                    // accessor into a getter-less/setter-less property. Find
-                    // the freshly inserted entry and copy both live halves.
-                    { op: "local.get", index: 5 },
-                    { op: "ref.as_non_null" },
-                    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
-                    { op: "i32.const", value: FLAG_ACCESSOR },
-                    { op: "i32.and" },
-                    {
-                      op: "if",
-                      blockType: { kind: "empty" },
-                      then: [
-                        { op: "local.get", index: 0 },
-                        { op: "local.get", index: 5 },
-                        { op: "ref.as_non_null" },
-                        { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 0 },
-                        { op: "extern.convert_any" },
-                        { op: "call", funcIdx: objFindIdx },
-                        { op: "local.tee", index: 6 },
-                        { op: "ref.is_null" },
-                        { op: "i32.eqz" },
-                        {
-                          op: "if",
-                          blockType: { kind: "empty" },
-                          then: [
-                            { op: "local.get", index: 6 },
-                            { op: "ref.as_non_null" },
-                            { op: "local.get", index: 5 },
-                            { op: "ref.as_non_null" },
-                            { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 4 },
-                            { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 4 },
-                            { op: "local.get", index: 6 },
-                            { op: "ref.as_non_null" },
-                            { op: "local.get", index: 5 },
-                            { op: "ref.as_non_null" },
-                            { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 5 },
-                            { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 5 },
-                          ],
-                        },
-                      ],
-                    },
-                  ],
+                  then: liveEntry,
                 },
               ],
             },

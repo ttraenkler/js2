@@ -32,7 +32,7 @@
  * move the shared vocabulary below the IR rather than routing a new edge
  * through the bridge.
  */
-import { isScriptVarFunction } from "../../shared/annexb-block-functions.js";
+import { annexBBlockFunctions, isScriptVarFunction } from "../../shared/annexb-block-functions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { occurrenceIsWriteTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
@@ -93,13 +93,17 @@ export function* collectPatternBindingNames(name: ts.BindingName): Iterable<stri
  *   - `var` declarations anywhere in the body (function-scoped)
  *   - top-level `function`/`class` declarations in the body
  *
- * Does NOT cross nested function boundaries.
+ * Does NOT cross nested function boundaries, nor any other node `stopsAt` names.
  *
  * Conservatively excludes block-scoped `let`/`const` since they only shadow
  * within their block, and adding them to the function-wide shadow set would
  * incorrectly mask legitimate outer captures.
  */
-export function collectFunctionOwnLocals(funcLike: ts.Node, out: Set<string>): void {
+export function collectFunctionOwnLocals(
+  funcLike: ts.Node,
+  out: Set<string>,
+  stopsAt: (node: ts.Node) => boolean = isFunctionScopeBoundary,
+): void {
   if (!isFunctionScopeBoundary(funcLike)) return;
   const decl = funcLike as ts.SignatureDeclaration;
   // Params (including destructuring binding identifiers)
@@ -108,7 +112,7 @@ export function collectFunctionOwnLocals(funcLike: ts.Node, out: Set<string>): v
   const body = (decl as { body?: ts.Node | undefined }).body;
   if (body && ts.isBlock(body)) {
     for (const stmt of body.statements) {
-      collectVarAndTopLevelDecls(stmt, out, /*atTopLevel=*/ true);
+      collectVarAndTopLevelDecls(stmt, out, /*atTopLevel=*/ true, stopsAt);
     }
   }
 }
@@ -137,14 +141,19 @@ function addDeclaratorNames(list: ts.VariableDeclarationList, out: Set<string>):
  * `function`/`class` declarations from a node tree, without crossing nested
  * function scope boundaries.
  */
-function collectVarAndTopLevelDecls(node: ts.Node, out: Set<string>, atTopLevel: boolean): void {
-  if (isFunctionScopeBoundary(node)) return; // do not cross
+function collectVarAndTopLevelDecls(
+  node: ts.Node,
+  out: Set<string>,
+  atTopLevel: boolean,
+  stopsAt: (node: ts.Node) => boolean = isFunctionScopeBoundary,
+): void {
+  if (stopsAt(node)) return; // do not cross
   if (ts.isVariableStatement(node)) {
     if (isVarList(node.declarationList)) addDeclaratorNames(node.declarationList, out);
     // Initializers may contain nested functions — keep walking but we won't
     // descend into their bodies (boundary check above).
     for (const d of node.declarationList.declarations) {
-      if (d.initializer) collectVarAndTopLevelDecls(d.initializer, out, false);
+      if (d.initializer) collectVarAndTopLevelDecls(d.initializer, out, false, stopsAt);
     }
     return;
   }
@@ -162,7 +171,7 @@ function collectVarAndTopLevelDecls(node: ts.Node, out: Set<string>, atTopLevel:
     out.add(node.name.text);
     return;
   }
-  forEachChild(node, (c) => collectVarAndTopLevelDecls(c, out, false));
+  forEachChild(node, (c) => collectVarAndTopLevelDecls(c, out, false, stopsAt));
 }
 
 /**
@@ -244,6 +253,49 @@ export function collectReferencedIdentifiers(node: ts.Node, names: Set<string>, 
  */
 export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
+}
+
+/** Names that could bind a reference between this call site and the shared script environment. */
+export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (let scope = site.parent; scope && !ts.isSourceFile(scope); scope = scope.parent)
+    for (const name of scopeNames(scope, false)) names.add(name);
+  return names;
+}
+
+/**
+ * (#7363) Whether `identifier` names a permanent binding of an enclosing function's variable environment: a
+ * parameter, a body `var`, a top-level function or class, or an Annex B block function that writes its var binding.
+ * Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store to a name it rejects may create a
+ * global. Only a body edge is asked: a parameter initializer does not see body declarations.
+ */
+export function resolvesInFunctionVarEnvironment(identifier: ts.Identifier): boolean {
+  for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent)
+    if (
+      isFunctionScopeBoundary(scope) &&
+      (scope as ts.FunctionLikeDeclaration).body === child &&
+      functionVarEnvironment(scope as ts.FunctionLikeDeclaration).has(identifier.text)
+    )
+      return true;
+  return false;
+}
+
+const functionVarEnvironments = new WeakMap<ts.FunctionLikeDeclaration, ReadonlySet<string>>();
+
+/** A class static block owns its `var`s (§15.7.11), which {@link collectFunctionOwnLocals} keeps by default. */
+function opensVarScope(node: ts.Node): boolean {
+  return isFunctionScopeBoundary(node) || ts.isClassStaticBlockDeclaration(node);
+}
+
+function functionVarEnvironment(fn: ts.FunctionLikeDeclaration): ReadonlySet<string> {
+  let names = functionVarEnvironments.get(fn);
+  if (!names) {
+    const own = new Set<string>();
+    collectFunctionOwnLocals(fn, own, opensVarScope);
+    for (const row of annexBBlockFunctions(fn)) if (row.writesVar) own.add(row.declaration.name.text);
+    functionVarEnvironments.set(fn, (names = own));
+  }
+  return names;
 }
 
 /**
@@ -349,11 +401,15 @@ interface ArgumentsUsePlan {
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
 const stableArguments = new WeakMap<ts.FunctionExpression, boolean>();
-/** An ordinary function with no formals has an empty parameter map, even in sloppy mode. */
+/**
+ * A function expression whose own arguments object the lowering builds at entry as an ordinary object. Its formals
+ * are plain identifiers that its body never names: a sloppy function's parameter map (§10.4.4) then aliases nothing
+ * the program can observe, so the ordinary object is the mapped one's equal.
+ */
 export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpression {
   if (
     !ts.isFunctionExpression(fn) ||
-    fn.parameters.length ||
+    !fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken && !p.initializer) ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
     ownArgumentsObjectUse(fn) !== "other"
@@ -364,10 +420,7 @@ export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpre
   const unsafe = (node: ts.Node): true | undefined => {
     if (isFunctionScopeBoundary(node) && !ts.isArrowFunction(node)) return;
     if (ts.isWithStatement(node)) return true;
-    if (ts.isCallExpression(node)) {
-      const callee = skipOuterExpressions(node.expression);
-      if (ts.isIdentifier(callee) && callee.text === "eval") return true;
-    }
+    if (isDirectEval(node)) return true;
     if (ts.isIdentifier(node) && node.text === "arguments" && namesBinding(node) && argumentsObjectOwner(node) === fn) {
       if (
         occurrenceIsWriteTarget(node) ||
@@ -380,9 +433,33 @@ export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpre
     }
     return forEachChild(node, unsafe);
   };
-  const stable = !unsafe(fn.body);
+  const stable = !unsafe(fn.body) && !namesOwnFormal(fn);
   stableArguments.set(fn, stable);
   return stable;
+}
+
+/**
+ * Whether `fn`'s body, nested functions included, may reach one of its own formals: a reference, a `var` or (sloppy
+ * §10.2.11 step 36) a top-level function declaration of its name, or a direct `eval`, which can name any.
+ */
+function namesOwnFormal(fn: ts.FunctionExpression): boolean {
+  const formals = new Set(fn.parameters.map((p) => (p.name as ts.Identifier).text));
+  const declaresTopLevel = (node: ts.Identifier) =>
+    ts.isFunctionDeclaration(node.parent) && node.parent.name === node && node.parent.parent === fn.body;
+  const names = (node: ts.Node): true | undefined =>
+    (ts.isIdentifier(node) &&
+      formals.has(node.text) &&
+      (declaresTopLevel(node) || (namesBinding(node) && bindingScope(node, false) === fn))) ||
+    isDirectEval(node)
+      ? true
+      : forEachChild(node, names);
+  return formals.size > 0 && names(fn.body) === true;
+}
+
+function isDirectEval(node: ts.Node): boolean {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = skipOuterExpressions(node.expression);
+  return ts.isIdentifier(callee) && callee.text === "eval";
 }
 
 export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObjectUse {
@@ -454,7 +531,8 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
 /**
  * (#7717) The key of an element access on `fn`'s own `arguments` that its entry frame serves: a literal array index,
  * or `"computed"` for a key evaluated at run time. The frame belongs to a function declaration or expression with
- * simple, unique formals; a callee position (it observes the receiver) and a nested function's access are not served.
+ * unique identifier formals and no rest element ((#7926) a default's list reads its frame unmapped: the incoming
+ * arguments); a callee position (it observes the receiver) and a nested function's access are not served.
  */
 export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration): number | "computed" | undefined {
   if (
@@ -474,7 +552,7 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
     return undefined;
   for (let parent = access.parent; parent !== fn; parent = parent.parent)
     if (isFunctionScopeBoundary(parent) || ts.isSourceFile(parent)) return undefined;
-  if (!fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.dotDotDotToken)) return undefined;
+  if (!fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken)) return undefined;
   const names = fn.parameters.map((p) => (p.name as ts.Identifier).text);
   if (new Set(names).size !== names.length) return undefined;
   const key = access.argumentExpression;
