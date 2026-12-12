@@ -20,7 +20,7 @@ related: [7350, 7739, 7897, 7609, 7561, 7816, 7566]
 
 # #7915: complete intrinsic rows in the native realm
 
-S1 landed in #8008. The lead approved S2 for implementation on 2026-12-12.
+S1 landed in #8008. The immutable global values from S4 landed in #8010. The lead approved S2 on 2026-12-12.
 
 ### S1 implementation on `838d7d6b`
 
@@ -52,7 +52,7 @@ Across those 92 original-harness binaries, the paired median size increase was 1
 increase 1.24%). Seven grew by more than 10,000 bytes. The largest absolute increase was 30,136 bytes, from
 306,735 to 336,871 for Annex B `Date/prototype/getYear/B.2.4.js`. The largest percentage increase was 14.87%.
 
-### S2 implementation on `68750e68`
+### S2 implementation and measurements against `b2c11020`
 
 Math and Object static methods use their realm function identities in reads and property descriptors. Math’s numeric
 call plans and its function lengths now share the same data. The four Math functions without a numeric intrinsic
@@ -63,9 +63,27 @@ a folded static, or with only an indirect route to the constructor through an un
 row. A partially materialized row continues to guard omitted keys. Math holds its constants, symbol tag and method
 identities where the corresponding operations need them.
 
-Two runs of the real Test262 harness on the 40 ES5 paths with a named Math or Object trap on the landed scanner
-confirmed 40 runtime failures on the S1 compiler and 39 passes after S2. This recovered 24/25 Math and 15/15 Object
-cases. The remaining test (`language/statements/function/S13.2.1_A5_T2.js`) calls a saved Math.sin function.
+The real Test262 harness reproduced all 40 Math or Object runtime failures selected from the ES5 ledger. The
+integrated S2 compiler passes 39 of them (24/25 Math and 15/15 Object). The remaining file,
+`language/statements/function/S13.2.1_A5_T2.js`, calls a saved Math.sin function. A separate set of 56 previously
+green IR controls from the landed ledger still passes. The controls cover seven groups of eight distinct files, from
+Math calls to Date/RegExp prototypes and the global value properties. An additional 26 post-ES5 name, length and
+descriptor cases pass. On the baseline, 15 failed at runtime and 11 failed compilation. These three measurements
+cover distinct original files. The historical 322-file list could not be reconstructed.
+
+The 40 paired standalone binaries total 7,427,407 bytes on the baseline and 7,814,429 after S2. All grew. The
+median increase is 12,920 bytes (median relative change 4.27%). In the Math subset the median is 716 bytes, and in
+the Object subset it is 12,929. The largest increase is 21,953 bytes in `15.2.3.5-4-10.js`. The largest percentage
+increase is 20.09% in `15.2.3.5-4-33.js`.
+
+A generic descriptor helper can observe many distinct function objects. Their names, initialization and callable
+identity checks account for much of the growth. The constructor dispatcher had the same size in three inspected
+binaries. Restricting Object's selector to a direct use of its pristine binding removed 13,421 unnecessary bytes
+from the Math descriptor case `15.2.3.6-4-38.js` in the paired pilot. The integrated binary for that case is
+323,209 bytes, up from 301,402 on the baseline.
+
+Across 805 Prepared proving programs, 752 binaries were byte-identical and all 52 refusal/exception outcomes matched.
+The single changed binary holds the Math object for `var g = Math.max;`.
 
 **Line references** are against main `2958a098` (2026-12-07). Measurements name their own base.
 

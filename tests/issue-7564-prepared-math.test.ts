@@ -133,8 +133,17 @@ add(max(arg("a", 1), arg("b", NaN), arg("c", 3), arg("d", 4)));`,
     );
   });
 
-  it("holds Math.sin as a function and traps on an unavailable call through it", { timeout: SLOW }, () =>
-    abortsAtRunTime("var keep = Math.sin; var out = keep(1);", runnerOptions()),
+  it.each([
+    ["sin", "1"],
+    ["exp", "0"],
+  ])(
+    "holds Math.%s and traps when its unavailable algorithm is called",
+    { timeout: SLOW },
+    async (method, argument) => {
+      expect(await abortsAtRunTime(`var keep = Math.${method}; var out = keep(${argument});`, runnerOptions())).toBe(
+        "__js_value_unsupported_at",
+      );
+    },
   );
 });
 
