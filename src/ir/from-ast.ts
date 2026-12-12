@@ -427,10 +427,9 @@ import {
   isModuleInitVarList,
   isVarDeclarationList,
   moduleInitContainsNestedVar,
-  preparedWithVarInitializers,
   type ScriptVarModel,
 } from "../shared/var-declaration-lists.js";
-import { closedWithEnvironment, emitWithVarBody } from "./lowering/with-statement.js";
+import { closedWithEnvironment, emitPreparedWithWrites, preparedWithWrites } from "./lowering/with-statement.js";
 import { emitLogicalSelect, literalLogicalTruth } from "./logical-select.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
@@ -12560,20 +12559,21 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
     withNodeSourceSite(cx, stmt, () => lowerWithStatement(stmt, cx));
     return;
   }
-  const writes =
-    cx.moduleBindings && functionObjects.onPreparedDynamicLane(cx.resolver)
-      ? preparedWithVarInitializers(stmt.statement)
-      : undefined;
-  if (writes !== undefined) {
-    emitWithVarBody(
-      stmt.expression,
+  const writes = cx.resolver?.dynamicCompoundMemberWrites?.()
+    ? preparedWithWrites(stmt.statement, !!cx.moduleBindings && functionObjects.onPreparedDynamicLane(cx.resolver))
+    : undefined;
+  if (writes) {
+    emitPreparedWithWrites(
+      lowerDynamicStoreOperand(stmt.expression, cx),
       writes,
       cx.builder,
       (expr) => lowerDynamicStoreOperand(expr, cx),
-      (name, value) => {
-        const alternate = { ...cx, scope: new Map(cx.scope) };
-        lowerIdentifierAssignment(name, value, alternate);
-        joinScopeStringEncodingFacts(cx.scope, [cx.scope, alternate.scope]);
+      (write, member) => lowerCarrierCompound(write.name, write.op, write.rhs, member, cx),
+      (write) => {
+        const outer = { ...cx, scope: new Map(cx.scope) };
+        if ("expr" in write) lowerStatementMutation(write.expr, outer);
+        else lowerIdentifierAssignment(write.name, write.initializer, outer);
+        joinScopeStringEncodingFacts(cx.scope, [cx.scope, outer.scope]);
       },
     );
     return;
