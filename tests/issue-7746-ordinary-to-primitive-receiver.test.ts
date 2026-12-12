@@ -49,15 +49,14 @@ var out = [str(o), num(o), add(o, 1), cat(o), str(f), num(f), add(f, 1), cat(f),
   cat(undefined), str(null), num(null)].join(",");`);
   }, 120_000);
 
-  // The realm holds no Array.prototype.toString yet, so an array (and a date, whose ToPrimitive reaches the same rung)
-  // still aborts at its named site, as on the base: narrowing the receiver adds no new abort and removes none.
-  it("still aborts on an array's ToPrimitive at its named site", async () => {
+  it("converts an array and preserves the named refusal for a Date", async () => {
+    await agreesWithNode(`${HELPERS}
+var out = cat([1, 2]);`);
     await abortsAtRunTime(
       `${HELPERS}
-var arr = [1, 2];
-var out = cat(arr);`,
+var out = cat(new Date(0));`,
       runnerOptions(),
-      "ToPrimitive of an array: Array.prototype's toString, which the realm lacks",
+      "ToPrimitive of a Date: its hint-dependent conversion is not implemented",
     );
   }, 120_000);
 

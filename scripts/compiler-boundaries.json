@@ -12629,6 +12629,11 @@
       "nextBoundary": "Keep source shape analysis outside the symbolic read and the native array representation."
     },
     {
+      "path": "src/runtime/wasmgc/values/array-join-active-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/array-tail-read-body.ts",
       "state": "clean",
       "layer": "native-runtime"

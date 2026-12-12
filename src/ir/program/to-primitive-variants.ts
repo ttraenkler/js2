@@ -37,6 +37,10 @@ export const toPrimitiveName = ({ receiver, hint }: ToPrimitiveVariant): string 
 export const toPrimitiveHelper = ({ receiver, hint }: ToPrimitiveVariant): string =>
   `__ir_to_primitive_${receiver}_${hint}`;
 
+/** Called only when an ordinary method read or a call site can reach the intrinsic Array.prototype.toString. */
+export const ARRAY_TO_STRING_HELPER = "__ir_array_to_string";
+export const ARRAY_TO_STRING_NAME = "__array_to_string";
+
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
 /** The variant a helper symbol converts by, if it is one. */

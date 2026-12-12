@@ -71,9 +71,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    * `object`, a carrier string into `result`, or the run-time abort where its chain may not end at the root.
    */
   readonly rootToString?: (object: IrValueId, result: IrValueId) => IrInstr[];
-  /** (#7354 A1) Where the program holds arrays: whether `object` is one (its brand), into the i32 `result`. */
+  /** (#7354 A1) Where the program holds dates: whether `object` is one (its brand), into the i32 `result`. */
   readonly isDate?: (object: IrValueId, result: IrValueId) => IrInstr[];
-  readonly isArray?: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
 
 /**
@@ -122,21 +121,10 @@ export function ordinaryToPrimitive(
       : absent;
     return [...named, ...where((held) => hasOwn(object, key, held), written)(r)];
   };
-  // (#7354 A1) An array's `toString` is Array.prototype's (`join`), which the realm does not hold yet: whatever
-  // its chain holds (a program may write Object.prototype's `toString` / `valueOf`), an array aborts before any read.
-  const guards = kind === "object" ? [b.isArray, b.isDate] : [];
-  // Date default coercion can differ from a numeric hint. Its full prototype conversion is not held yet.
-  const guarded = guards.reduce<(r: IrValueId) => IrInstr[]>(
-    (otherwise, guard) => {
-      if (!guard) return otherwise;
-      return (r) => {
-        const condition = b.fresh();
-        return [...guard(object, condition), b.branch(condition, b.unsupported, otherwise, r, b.carrier)];
-      };
-    },
-    (r) => step(0, r),
-  );
-  return guarded(result);
+  // Date's default hint and prototype conversion need their own realm algorithm.
+  if (kind !== "object" || !b.isDate) return step(0, result);
+  const date = b.fresh();
+  return [...b.isDate(object, date), b.branch(date, b.unsupported, (r) => step(0, r), result, b.carrier)];
 }
 
 /**

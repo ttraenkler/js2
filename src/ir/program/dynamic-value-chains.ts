@@ -319,7 +319,7 @@ const SOURCE_TEXT = {
   string: "ToString of a function: its source text, which the closure does not carry",
   default: "+ of a function: its source text, which the closure does not carry",
 } as const;
-const ARRAY_TO_PRIMITIVE = "ToPrimitive of an array: Array.prototype's toString, which the realm lacks";
+const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: its hint-dependent conversion is not implemented";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
 
@@ -355,7 +355,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
       sourceText: (r: IrValueId) =>
         hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
-      unsupported: (r: IrValueId) => builders.abort(instr, ARRAY_TO_PRIMITIVE, r),
+      unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
         conversionMethodTests({ ...builders, stringOf }, program, name, {
           instr,
@@ -385,12 +385,6 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         ? {
             isDate: (object: IrValueId, r: IrValueId) =>
               builders.selectorCall("js.object.has-brand", [object], REALM_BRAND.date, r),
-          }
-        : {}),
-      ...(holdsFamily(program, "array")
-        ? {
-            isArray: (object: IrValueId, r: IrValueId) =>
-              builders.selectorCall("js.object.has-brand", [object], REALM_BRAND.array, r),
           }
         : {}),
     };

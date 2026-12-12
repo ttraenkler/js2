@@ -9,7 +9,12 @@
 import { liftHelperFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "./nodes.js";
 import { retargetCalls } from "./program/retarget-calls.js";
-import { toPrimitiveName, toPrimitiveVariantOfHelper } from "./program/to-primitive-variants.js";
+import {
+  ARRAY_TO_STRING_HELPER,
+  ARRAY_TO_STRING_NAME,
+  toPrimitiveName,
+  toPrimitiveVariantOfHelper,
+} from "./program/to-primitive-variants.js";
 
 /**
  * `functions` with each call of a variant's helper symbol retargeted to that variant's function, followed by those
@@ -25,8 +30,12 @@ export function liftToPrimitiveHelpers(
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
     if (binding.kind !== "runtime") return undefined;
     const variant = toPrimitiveVariantOfHelper(binding.symbol);
-    if (variant === undefined) return undefined;
-    const name = toPrimitiveName(variant);
+    const name = variant
+      ? toPrimitiveName(variant)
+      : binding.symbol === ARRAY_TO_STRING_HELPER
+        ? ARRAY_TO_STRING_NAME
+        : undefined;
+    if (name === undefined) return undefined;
     let lifted = helpers.get(name);
     if (lifted === undefined) helpers.set(name, (lifted = liftHelperFunction(host, name, binding.symbol, ["value"])));
     return lifted;

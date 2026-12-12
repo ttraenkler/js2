@@ -83,6 +83,7 @@ import {
   buildOrdinaryDataGroup,
   buildOrdinaryFourCopies,
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
+import { buildArrayJoinActive } from "../../../runtime/wasmgc/values/array-join-active-body.js";
 import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
@@ -905,6 +906,10 @@ const ROWS = {
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
+  },
+  "js.object.array-join-active": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: ({ kernel, layouts }) => buildArrayJoinActive(layouts.object.typeIndex, kernel.functions.bag.handle),
   },
   "js.object.is-ordinary-carrier": {
     signature: { params: [EXTERNREF], results: [I32] },

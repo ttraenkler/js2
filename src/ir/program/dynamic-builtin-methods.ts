@@ -11,12 +11,15 @@
  * any of them is a source function the dispatcher calls.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { irRuntimeFuncRef } from "../core/callable-bindings.js";
+import { ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
 import type { IrType } from "../core/types.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
   ERROR_TO_STRING_ID,
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
+  realmMethodId,
   functionPrototypeMethodId,
   objectPrototypeMethodId,
   wrapperMethodId,
@@ -50,6 +53,7 @@ export type BuiltinMethodBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 };
 
+const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
 const PRIMITIVES = Object.keys(WRAPPER_OF_PRIMITIVE) as CarrierKind[];
 
 /** Whether `method` is the realm's function object `id` (SameValue), answering `answer`. */
@@ -234,7 +238,28 @@ export interface ConversionMethod {
 export function conversionMethods(program: LegalizationProgram, name: string): ConversionMethod[] {
   if (name !== "valueOf" && name !== "toString") return [];
   const wrappers = [...program.objects.wrappers];
+  // The fallback observes @@toStringTag and intrinsic join converts its elements with @@toPrimitive.
+  // A realm with unmodelled symbol hooks can still expose this function as a value.
+  const arrayToString =
+    name === "toString" && holdsFamily(program, "array") && program.sharedToPrimitive && !program.objects.namesSymbol;
   return [
+    ...(arrayToString
+      ? [
+          {
+            ids: [ARRAY_TO_STRING_ID],
+            test: (b: BuiltinMethodBuilders, { instr, method, receiver }: ConversionCall) =>
+              identityTest(b, instr, ARRAY_TO_STRING_ID, method, (result) => [
+                {
+                  kind: "call",
+                  target: irRuntimeFuncRef(ARRAY_TO_STRING_HELPER),
+                  args: [receiver],
+                  result,
+                  resultType: CARRIER,
+                },
+              ]),
+          },
+        ]
+      : []),
     ...(name === "toString" && holdsFamily(program, "error")
       ? [
           {

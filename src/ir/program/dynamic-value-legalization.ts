@@ -76,7 +76,8 @@ import {
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
-import { toPrimitiveVariantOfHelper } from "./to-primitive-variants.js";
+import { arrayToString } from "./dynamic-array-join.js";
+import { ARRAY_TO_STRING_HELPER, toPrimitiveVariantOfHelper } from "./to-primitive-variants.js";
 import {
   CARRIER,
   additionBuilder,
@@ -379,6 +380,7 @@ export function legalizeDynamicValues(
         if (symbol === IR_DYN_LENGTH_OF_ARRAY_LIKE) return dynamicLengthOfArrayLike(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
+        if (symbol === ARRAY_TO_STRING_HELPER) return arrayToString(objectStatics, instr);
         if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
         const toPrimitive = symbol === undefined ? undefined : toPrimitiveVariantOfHelper(symbol);
         if (toPrimitive !== undefined)

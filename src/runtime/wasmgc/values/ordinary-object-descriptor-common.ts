@@ -20,6 +20,7 @@ export const ORDINARY_OBJECT_DESCRIPTOR_ENCODING = Object.freeze({
   sealed: 2,
   frozen: 4,
   nullPrototype: 128,
+  joinActive: 0x80000,
   errorData: REALM_BRAND.error,
   arrayExotic: REALM_BRAND.array,
   noneHeap: -18,

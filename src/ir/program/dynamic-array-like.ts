@@ -40,7 +40,7 @@ export const STRING_ELEMENTS = Symbol("string elements");
  */
 export function arrayLikeReceiver(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  call: Pick<BuiltinCall, "instr" | "receiver" | "detached">,
   method: string,
   onString: Arm | typeof STRING_ELEMENTS | undefined,
   body: (object: IrValueId) => Arm,

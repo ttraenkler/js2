@@ -4,7 +4,7 @@
 // (ArrayCreate, then CreateDataProperty per present element, left to right); a computed key is converted at run time
 // (ToString of a primitive; an object key aborts) and (#7692) a string key the receiver's chain lacks aborts where a
 // member the realm left out of a built-in object would answer the access. What stays out (iteration, spread,
-// destructuring, method bodies, ToPrimitive of an array) refuses or aborts.
+// destructuring, method bodies) refuses or aborts.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the harness does.
@@ -48,6 +48,9 @@ var out = a[i] + "|" + a.length + "|" + a[3] + String(a[5]) + "|" + b[0] + b[1] 
 ];
 
 const MODULE: readonly (readonly [string, string])[] = [
+  ["an array as a computed key", "var o = { 1: 2 }; var out = String(o[[1]]);"],
+  ["concatenation of a literal", 'var out = [1] + "";'],
+  ["loose equality with a literal", "var out = String([] == 0);"],
   // (#7717) A closure's arguments object.
   ["reads a closure's arguments object", "var f = function () { return arguments[0]; }; var out = String(f(3)) + f();"],
   [
@@ -207,10 +210,6 @@ describe("#7579 — array literals and computed keys agree with node", () => {
 
 describe("#7579 — what this slice leaves out aborts or refuses", () => {
   it.each([
-    // ToPrimitive of an array tests the brand first and aborts before any read.
-    ["an array as a computed key", "var o = { 1: 2 }; var out = String(o[[1]]);"],
-    ["concatenation of a literal", 'var out = [1] + "";'],
-    ["loose equality with a literal", "var out = String([] == 0);"],
     [
       "an object key whose string names a member the realm did not materialise",
       'var key = { toString: function () { return "reverse"; } }; var out = typeof [][key];',

@@ -360,7 +360,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Boolean.prototype": WRAPPER_THIS_VALUE_METHODS,
   // (#7352) IsArray is the realm's brand test. Its supported prototype methods share the realm caller.
   Array: ["isArray"],
-  "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
+  "Array.prototype": [...NATIVE_ARRAY_PROTOTYPE_ALGORITHMS, "toString"],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
