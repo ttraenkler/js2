@@ -372,31 +372,33 @@ function arrayTailBody(kind: "read" | "pop" | "push"): Body {
   };
 }
 
-function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "terminator"): Body {
+function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "terminator" | "trivia"): Body {
   return (dependencies, tx) => {
     const { kernel, flatten, asciiMethodBag, toBoolean } = dependencies;
     const source = nativeBuiltinFunctionOperands(tx, kernel);
     const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
     const id = realmMethodId("String.prototype", "charCodeAt");
     const methodBag = asciiMethodBag && tx.physicalIndex(asciiMethodBag);
-    const sliceId = realmMethodId("String.prototype", "slice");
-    const mode =
-      kind === "switch" || kind === "terminator"
-        ? ({ kind } as const)
-        : methodBag === undefined
-          ? undefined
-          : kind === "methods"
-            ? ({ kind, methodBag } as const)
-            : kind === "dispatch"
-              ? toBoolean && ({ kind, methodBag, toBoolean: toBoolean.handle } as const)
-              : kernel.entries.some((entry) => entry.id === sliceId)
-                ? ({
-                    kind,
-                    methodBag,
-                    slice: nativeBuiltinFunctionSingletonBinding(tx, kernel, sliceId).getter.handle,
-                    sliceKey: literalKey(tx, dependencies)("slice"),
-                  } as const)
-                : undefined;
+    const mode = (() => {
+      if (kind === "switch" || kind === "terminator") return { kind } as const;
+      if (methodBag === undefined) return;
+      if (kind === "methods") return { kind, methodBag } as const;
+      if (kind === "dispatch") return toBoolean && ({ kind, methodBag, toBoolean: toBoolean.handle } as const);
+      const name = kind === "word" ? "slice" : "indexOf";
+      const method = realmMethodId("String.prototype", name);
+      if (!kernel.entries.some((entry) => entry.id === method)) return;
+      const getter = nativeBuiltinFunctionSingletonBinding(tx, kernel, method).getter.handle;
+      const key = literalKey(tx, dependencies)(name);
+      return kind === "word"
+        ? { kind, methodBag, slice: getter, sliceKey: key }
+        : {
+            kind,
+            methodBag,
+            boxedBoolean: dependencies.values.types.boxedBoolean.typeIndex,
+            indexOf: getter,
+            indexOfKey: key,
+          };
+    })();
     if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
       return {
         locals: [],
@@ -673,6 +675,33 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32, I32, I32, I32, I32], results: [I32] },
     literals: ["charCodeAt"],
     body: asciiCursorBody("switch"),
+  },
+  "js.object.scan-proven-trivia": {
+    signature: {
+      params: [
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+      ],
+      results: [I32],
+    },
+    literals: ["charCodeAt", "indexOf"],
+    body: asciiCursorBody("trivia"),
   },
   "js.object.scan-ascii-word": {
     signature: {
