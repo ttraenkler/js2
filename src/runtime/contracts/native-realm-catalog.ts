@@ -14,6 +14,7 @@ export type NativeRealmPropertyKey =
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "symbol"; readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" };
 export type NativeRealmPropertyValue =
+  | { readonly kind: "undefined" }
   | { readonly kind: "intrinsic"; readonly id: string }
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "number"; readonly value: number };
@@ -538,18 +539,18 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
   });
   return [object, ...callables];
 }
-/**
- * (#7609) §9.3.1 [[GlobalObject]], the value of `this` at script level. The realm models only its identity
- * (`identityOnly`, no property): its own properties are the script's bindings and the host's, which stay in their
- * homes, so the kernel aborts every query of them. Its [[Prototype]] is implementation-defined (§19); the realm links
- * it to Object.prototype, the one object of the chain a program can hold. The row brings itself: the realm holds it
- * where the program reads it.
- */
+/** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
+const globalValueProperties = [
+  data("NaN", { kind: "number", value: NaN }, false, false),
+  data("Infinity", { kind: "number", value: Infinity }, false, false),
+  data("undefined", { kind: "undefined" }, false, false),
+  reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
+];
 const globalObjectRow: NativeRealmIntrinsic = {
   id: GLOBAL_OBJECT_ID,
   heldWith: GLOBAL_OBJECT_ID,
-  identityOnly: [JSON_OBJECT.name],
+  identityOnly: globalValueProperties.map(({ key }) => key.value),
   aliases: [GLOBAL_OBJECT_ID],
   prototype: objectPrototype,
   extensible: true,
@@ -557,7 +558,7 @@ const globalObjectRow: NativeRealmIntrinsic = {
   constructible: false,
   normativeOptional: false,
   legacy: false,
-  properties: [reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name))],
+  properties: globalValueProperties,
 };
 /**
  * (#7354 G1) §20.5.1-20.5.3, §20.5.6: a constructor (length 1, own `prototype` read only; a NativeError's
