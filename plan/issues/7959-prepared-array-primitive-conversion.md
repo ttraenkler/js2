@@ -29,6 +29,20 @@ On December 12, 21 of the 1,012 former ES5 passes that fail on main `a13aed1f3ab
 
 The program `test/language/expressions/unary-plus/S9.3_A5_T2.js` previously stopped at its tenth check, numeric conversion of an Array constructed with five elements. Its other checks pass independently. The matching real result must come from the complete prepared standalone program and original harness.
 
-On the same b2c11020514b main, the final capability-qualified patch restores 24 ES5 runtime failures and the later-edition Array.prototype.toString/call-with-boolean.js. The comparison covers 184 files. The unchanged nine JS-host and direct outputs are byte-identical on this base.
+The December 12 official ES5 ledger at `b2c11020514b` records 7,441/9,029 passes. A targeted replay compared this exact main and the final compiler in the original harness across 184 files (136 ES5 and 48 later-edition files). All 79 previous pass verdicts were preserved. Of the 25 newly passing runtime cases, 24 belong to ES5 and one is `Array/prototype/toString/call-with-boolean.js`. All 25 executed on Prepared Standalone WasmGC with source hashes matching the failing records. The remaining 76 runtime failures and four compile errors retain their verdicts. The 184-file candidate run timed out during compilation on six prior passes and one prior runtime failure. Each reproduced its expected result with the same time limits on rerun. One baseline compilation also needed a rerun.
+
+The two programs that only read array length, one with a local binding named Symbol, remain byte-identical to their original outputs (28,597 and 28,666 bytes on `b75023b0`). All nine combinations of three representative programs and JS host, JS host direct or standalone direct produced identical bytes and imports on the b2c main and candidate.
+
+| Acorn 8.16.0 corpus artifact | Clean main `b2c11020514b` | With array conversion | Increase |
+| --- | ---: | ---: | ---: |
+| Raw Wasm | 2,884,790 B | 2,887,671 B | 2,881 B |
+| Binaryen O4 | 2,849,998 B | 2,852,873 B | 2,875 B |
+
+Both builds of the pinned parser matched all 23 ASTs and both public API controls at each optimization level. The compiler reported zero abort bodies and all four binaries had zero imports.
 
 A local binding named Symbol can hold a number without mutating realm hooks. The existing compiler conservatively treats references to that name as possible symbol use. Holding and comparing the intrinsic method, and invoking an overridden toString, succeed under a local binding on both main and this patch. An explicit call of the intrinsic under such a binding, directly or through a held function, retains the previous runtime refusal. Without this binding, both forms return the string from the realm's join. A genuine Symbol.toStringTag hook is outside the current Prepared realm. In the 7,011 passing runtime sources of the official ES5 edition, every rebuilt source hash matched the official ledger and none contained a reference to Symbol. The remaining 430 passes were expected parse failures.
+
+
+## Coordination
+
+The broader #7914 Slice 1 implementation already includes the realm's Array.prototype.toString on `claude/7914-slice1-array-algorithms` at `021ac8f6379e`. Its checkpoint is paused. #7959 supplies the smaller current-main patch and measurements to its owner for one coordinated landing. The source commit is `c9ee14ffe4ba`.
