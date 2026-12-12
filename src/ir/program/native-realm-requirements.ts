@@ -18,6 +18,7 @@ import {
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
   NATIVE_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
+  NATIVE_INTRINSIC_SELECTORS,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
@@ -160,9 +161,7 @@ type Use = NativeObjectAccessRequirements["uses"][number];
 /** (#7354 G1) The catalog id `js.object.intrinsic` answers for `use`, if `use` is a call of it. */
 const intrinsicOf = (use: Use): string | undefined =>
   use.feature === "js.object.intrinsic" && use.selector !== undefined
-    ? use.selector === MATH_OWN_PROPERTIES_SELECTOR
-      ? MATH_ID
-      : NATIVE_VALUE_INTRINSICS[use.selector]
+    ? NATIVE_INTRINSIC_SELECTORS[use.selector]
     : undefined;
 /**
  * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
@@ -299,21 +298,22 @@ const pinnedMembers =
       (use) =>
         use.feature === "js.object.has-own" && (use.constantKey === "prototype" || use.constantKey === undefined),
     );
-    const mutatesPrototype = (ctor: string) =>
-      uses.some(
-        ({ receiverIntrinsicSelector }) =>
-          receiverIntrinsicSelector !== undefined && NATIVE_VALUE_INTRINSICS[receiverIntrinsicSelector] === ctor,
-      );
+    const isRead = (use: Use) => use.feature === "js.object.get" || use.feature === "js.object.own-descriptor";
     const readsPrototype = uses.some(
-      (use) =>
-        (use.feature === "js.object.get" || use.feature === "js.object.own-descriptor") &&
-        (use.constantKey === "prototype" || use.constantKey === undefined),
+      (use) => isRead(use) && (use.constantKey === "prototype" || use.constantKey === undefined),
     );
     return prototypes.flatMap(({ name, creates, always }) => {
       const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
       if (!uses.some(creates) && !named.has(prototype)) {
-        if (!named.has(ctor) || (!queriesPrototype && !mutatesPrototype(ctor))) return [];
-        // Presence and mutation only need the descriptor. Another read can expose its value through an alias.
+        if (!named.has(ctor)) return [];
+        // A computed read of an unrelated object does not expose this constructor's prototype.
+        // Through an unresolved receiver, a spelled prototype read can still expose it via an alias.
+        const addressesPrototype = uses.some((use) =>
+          use.receiverIntrinsicSelector !== undefined
+            ? NATIVE_INTRINSIC_SELECTORS[use.receiverIntrinsicSelector] === ctor
+            : isRead(use) && use.constantKey === "prototype" && use.creationOccurrence === undefined,
+        );
+        if (!addressesPrototype && !queriesPrototype) return [];
         if (!readsPrototype) return [prototype];
       }
       const methods = (id: string, computed: boolean) =>
@@ -388,7 +388,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.date-utc",
     ]),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
-    pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
+    pinned: pinnedMembers([
+      { name: "Date", creates: (use) => use.feature === "js.object.create-date", always: DATE_TIME_METHODS },
+    ]),
   },
   // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
   {

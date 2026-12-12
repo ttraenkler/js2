@@ -781,7 +781,7 @@ const arrayMethods: readonly Method[] = (
 /** Own read-only key installed by the realm for sloppy plain functions. */
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
-export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
+const originalValueIntrinsics: readonly string[] = [
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
   realmMethodId("Error.prototype", errorToString[0]),
@@ -821,9 +821,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   REGEXP_EXEC_ID,
   ...plainObjectIds(CONSOLE),
   ...REGEXP_GETTER_IDS,
-]);
-/** A read of the same Math singleton with its ordinary property contract. Identity-only reads keep their selector. */
-export const MATH_OWN_PROPERTIES_SELECTOR = NATIVE_VALUE_INTRINSICS.length;
+];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
   String: "",
@@ -1005,8 +1003,14 @@ function dateRows(): NativeRealmIntrinsic[] {
   const legacy: readonly Method[] = [
     ["getYear", 0, ["ThisTimeValue"]],
     ["setYear", 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ["toGMTString", 0, ["ThisTimeValue"]],
   ];
+  const prototype = familyPrototype("Date", {}, [
+    reference("constructor", DATE_ID),
+    ...methodProperties("Date.prototype", [...time, ...other]),
+    ...methodProperties("Date.prototype", legacy).map(legacyProperty),
+    legacyProperty(reference("toGMTString", realmMethodId("Date.prototype", "toUTCString"))),
+  ]);
+  const keys = prototype.properties.map(({ key }) => key.value);
   return [
     {
       ...callable(
@@ -1024,17 +1028,11 @@ function dateRows(): NativeRealmIntrinsic[] {
       identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, DATE_UTC_METHOD],
     },
     {
-      ...familyPrototype("Date", {}, [
-        reference("constructor", DATE_ID),
-        ...methodProperties("Date.prototype", time),
-        ...methodProperties("Date.prototype", other),
-        ...methodProperties("Date.prototype", legacy).map(legacyProperty),
-      ]),
+      ...prototype,
       knownStringShape: true as const,
-      identityOnly: ["constructor", ...DATE_TIME_METHODS],
-      // (#7918) §21.4.4 and B.2.3: the row lists every string own name, so a read of another key follows the real
-      // [[Prototype]] link to %Object.prototype% (`hasOwnProperty`, `isPrototypeOf`, ...).
-      initialStringKeys: ["constructor", ...[...time, ...other, ...legacy].map(([name]) => name)],
+      // Every initial string key is known, while @@toPrimitive is still unmodelled.
+      identityOnly: keys,
+      initialStringKeys: keys,
     },
     ...members("Date", statics),
     ...members("Date.prototype", time),
@@ -1093,6 +1091,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
     true,
     "native",
   );
+  const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS];
   return [
     { ...regexpConstructor, aliases: [REGEXP_ID, "RegExp"], identityOnly: ["length", "name", "prototype"] },
     {
@@ -1101,10 +1100,10 @@ function regexpRows(): NativeRealmIntrinsic[] {
         ...methodProperties("RegExp.prototype", regexpMethods),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
-      identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, ...REGEXP_ACCESSORS],
+      identityOnly: keys,
       // (#7807) §22.2.6 and B.2.4 (`compile`): a string key outside this set is no own property, so a read of it
       // (`hasOwnProperty`) follows the real [[Prototype]] link to %Object.prototype%.
-      initialStringKeys: ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS, "compile"],
+      initialStringKeys: [...keys, "compile"],
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       fixed: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
@@ -1291,6 +1290,24 @@ export const NATIVE_REALM_CATALOG = freeze({
     "other ECMAScript intrinsic families",
   ],
 });
+
+// The second Math selector requests its own properties. Keep both meanings at their original
+// positions when appending new selectors: even a program that never reads Date or RegExp emits them.
+export const MATH_OWN_PROPERTIES_SELECTOR = originalValueIntrinsics.length;
+export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
+  ...originalValueIntrinsics,
+  MATH_ID,
+  ...NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) =>
+    callable &&
+    (id.startsWith("%Date.prototype.") || id.startsWith("%RegExp.prototype.")) &&
+    !originalValueIntrinsics.includes(id)
+      ? [id]
+      : [],
+  ),
+]);
+/** Distinct values a realm can hold, in the order of their first selector. */
+export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([...new Set(NATIVE_INTRINSIC_SELECTORS)]);
+export const realmIntrinsicSelector = (id: string): number => NATIVE_INTRINSIC_SELECTORS.indexOf(id);
 
 /**
  * The three modelled Object.prototype methods are inherited on a partial constructor if its full own
