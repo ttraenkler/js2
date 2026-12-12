@@ -3,6 +3,7 @@ import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
+import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
@@ -187,7 +188,8 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "seal",
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
-/** (#7580) The native `Object` statics a realm can hold as function values. */
+export const OBJECT_STATIC_NAMES = Object.freeze(objectStatics.map(([name]) => name));
+/** (#7580) The native `Object` statics whose algorithms a call through a value can execute. */
 export const HELD_OBJECT_STATICS: readonly string[] = NATIVE_OBJECT_STATICS;
 /**
  * (#7354 P1) The Object.prototype methods the realm populates: each is a built-in function object on the realm's
@@ -440,36 +442,31 @@ interface PlainObject {
   readonly initialStringKeys?: readonly string[];
   /** Its methods are enumerable (the console's are; Math's, like every ECMAScript built-in's, are not). */
   readonly enumerable?: true;
-  /** It holds its own `@@toStringTag`, its name (§25.5.5 JSON's; Math's is outside the members modelled). */
+  /** It holds its own `@@toStringTag` with its initial name. */
   readonly tagged?: true;
-  /** Its methods' rows are identities without a native algorithm (JSON's: a call is answered at its site or aborts). */
-  readonly unavailable?: true;
+  /** Methods with a native algorithm for a call through the function value. Omit when all are native. */
+  readonly nativeMethods?: readonly string[];
 }
 export const MATH_ID = intrinsicId("Math");
 const MATH_CONSTANTS = ["E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2"] as const;
-/** ECMA-262 2026 §21.3.2, including functions the Prepared evaluator does not implement. */
-const mathMethodKeys =
-  "abs acos acosh asin asinh atan atan2 atanh cbrt ceil clz32 cos cosh exp expm1 floor fround f16round hypot imul log log1p log10 log2 max min pow random round sign sin sinh sqrt sumPrecise tan tanh trunc".split(
-    " ",
-  );
-/** Complete initial string-key set; symbol keys remain unknown on a partial object. */
-const mathInitialKeys = Object.freeze([...mathMethodKeys, ...MATH_CONSTANTS]);
+const mathInitialKeys = Object.freeze([...Object.keys(MATH_METHOD_LENGTHS), ...MATH_CONSTANTS]);
+export const REALM_MATH_ALGORITHMS = ["pow", ...MATH_EXTREMA_NAMES] as const;
 export const initialObjectStringKeys = (id: string): readonly string[] | undefined =>
   MODELLED_ROWS.get(id)?.initialStringKeys;
-export function unmodelledMathMethod(name: string): boolean {
-  return (
-    mathMethodKeys.includes(name) &&
-    !MODELLED_ROWS.get(MATH_ID)?.properties.some(({ key }) => key.kind === "string" && key.value === name)
-  );
-}
-
+const mathRequires: Readonly<Record<string, readonly string[] | undefined>> = {
+  pow: ["ToNumber", "Number::exponentiate"],
+  random: ["ImplementationDefinedRandom"],
+  sumPrecise: ["GetIterator"],
+  imul: ["ToUint32"],
+  clz32: ["ToUint32"],
+};
 const MATH: PlainObject = {
   name: "Math",
-  methods: [
-    ["pow", 2, ["ToNumber", "Number::exponentiate"]],
-    ...MATH_EXTREMA_NAMES.map((name): Method => [name, 2, ["ToNumber"]]),
-  ],
-  identityOnly: ["pow", ...MATH_EXTREMA_NAMES, ...MATH_CONSTANTS],
+  methods: Object.entries(MATH_METHOD_LENGTHS).map(
+    ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
+  ),
+  nativeMethods: REALM_MATH_ALGORITHMS,
+  tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
 };
@@ -495,7 +492,7 @@ const JSON_OBJECT: PlainObject = {
     ["isRawJSON", 1, ["[[IsRawJSON]]"]],
   ],
   tagged: true,
-  unavailable: true,
+  nativeMethods: [],
 };
 const TO_STRING_TAG_KEY: NativeRealmPropertyKey = { kind: "symbol", value: "Symbol.toStringTag" };
 /** A plain object's catalog ids: its own, then each method's. */
@@ -504,7 +501,7 @@ const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
   ...methods.map(([method]) => realmMethodId(name, method)),
 ];
 function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
-  const { name, methods, identityOnly, enumerable, tagged, unavailable } = plain;
+  const { name, methods, identityOnly, enumerable, tagged, nativeMethods } = plain;
   const [id, ...methodIds] = plainObjectIds(plain) as [string, ...string[]];
   const object: NativeRealmIntrinsic = {
     id,
@@ -535,7 +532,7 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
         requires,
         [],
         false,
-        unavailable ? "unavailable" : "native",
+        nativeMethods === undefined || nativeMethods.includes(method) ? "native" : "unavailable",
       ),
       heldWith: methodId,
     };
@@ -808,7 +805,8 @@ const originalValueIntrinsics: readonly string[] = [
   DATE_ID,
   DATE_PROTOTYPE_ID,
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
-  ...plainObjectIds(MATH),
+  MATH_ID,
+  ...REALM_MATH_ALGORITHMS.map((name) => realmMethodId("Math", name)),
   DATE_NOW_ID,
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
@@ -1167,8 +1165,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       "function-prototype",
     ),
     callable(throwTypeError, "", 0, "ThrowTypeError", ["TypeError"], [], false, "throw-type-error"),
-    // (#7574) Held with itself, identity-only: a realm holds its `prototype` and (#7580) the statics it holds as
-    // values, none of which a program can change (`fixed`).
+    // A folded Object static skips lookup. Only a source program with no such fold may mutate these properties.
     {
       ...callable(
         "%Object%",
@@ -1184,7 +1181,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         true,
         "native",
       ),
-      identityOnly: ["length", "name", "prototype", ...HELD_OBJECT_STATICS],
+      identityOnly: ["length", "name", "prototype", ...OBJECT_STATIC_NAMES],
       fixed: HELD_OBJECT_STATICS,
       heldWith: "%Object%",
     },
@@ -1293,7 +1290,7 @@ export const NATIVE_REALM_CATALOG = freeze({
 });
 
 // The second Math selector requests its own properties. Keep both meanings at their original
-// positions when appending new selectors: even a program that never reads Date or RegExp emits them.
+// positions when appending selectors. The second Object selector certifies that source static calls read their method.
 export const MATH_OWN_PROPERTIES_SELECTOR = originalValueIntrinsics.length;
 export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...originalValueIntrinsics,
@@ -1305,7 +1302,16 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
       ? [id]
       : [],
   ),
+  ...NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) =>
+    callable &&
+    (id.startsWith("%Math.") || (id.startsWith("%Object.") && !id.startsWith("%Object.prototype."))) &&
+    !originalValueIntrinsics.includes(id)
+      ? [id]
+      : [],
+  ),
+  "%Object%",
 ]);
+export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.length - 1;
 /** Distinct values a realm can hold, in the order of their first selector. */
 export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([...new Set(NATIVE_INTRINSIC_SELECTORS)]);
 export const realmIntrinsicSelector = (id: string): number => NATIVE_INTRINSIC_SELECTORS.indexOf(id);

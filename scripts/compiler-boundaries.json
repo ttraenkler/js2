@@ -18539,6 +18539,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/math-methods.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/provided-global-name.ts",
       "state": "clean",
       "layer": "foundation"
